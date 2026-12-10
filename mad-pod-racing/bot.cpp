@@ -5,7 +5,7 @@ using namespace std;
 using namespace std::chrono;
 
 static const double PI = 3.14159265358979323846;
-static const int DEPTH = 6;
+static const int DEPTH = 8;
 static const int SHIELD = -1, BOOSTV = -2;
 
 struct Pod {
@@ -141,6 +141,21 @@ static inline void heurMove(const Pod &p, double &rot, int &thr) {
     thr = rest > 90 ? 0 : 100;
 }
 
+// heuristic hunter (opponent blocker model): go to the target racer's next checkpoint, or ram it
+static inline void hunterMove(const State &s, int idx, const Pod &tgt, double &rot, int &thr) {
+    const Pod &p = s.p[idx];
+    int c = tgt.ncp;
+    double tx, ty;
+    double dT = dist(tgt.x, tgt.y, cpx[c], cpy[c]), dH = dist(p.x, p.y, cpx[c], cpy[c]);
+    if (dH < dT && dist(p.x, p.y, tgt.x, tgt.y) > 1500) { tx = cpx[c]; ty = cpy[c]; }
+    else { tx = tgt.x + tgt.vx * 2; ty = tgt.y + tgt.vy * 2; }
+    tx -= 2 * p.vx; ty -= 2 * p.vy;
+    double want = atan2(ty - p.y, tx - p.x) * 180 / PI;
+    double da = normAng(want - p.ang);
+    rot = max(-18.0, min(18.0, da));
+    thr = fabs(da) > 90 ? 20 : 100;
+}
+
 struct Sol {
     double rot[2][DEPTH];
     int thr[2][DEPTH];
@@ -153,6 +168,7 @@ int oppThr[2][DEPTH];
 bool oppPlanned = false;
 
 int racerIdx, oppRacerIdx;
+double P[8] = {10, 3, 1.0, 2, 0.3, 0.05, 0, 0};
 State cur;
 int turnNo = 0;
 
@@ -172,11 +188,11 @@ double evaluate(const State &s, bool mine) {
     int oi = mine ? oppRacerIdx : racerIdx;
     const Pod &racer = *me[ri], &hunter = *me[1 - ri];
     const Pod &orac = *op[oi];
-    double score = (progress(racer) - progress(orac)) * 10;
+    double score = (progress(racer) - progress(orac)) * P[0];
     // racer facing next checkpoint (helps after cp passage)
     {
         double want = atan2(cpy[racer.ncp] - racer.y, cpx[racer.ncp] - racer.x) * 180 / PI;
-        score -= fabs(normAng(want - racer.ang)) * 3;
+        score -= fabs(normAng(want - racer.ang)) * P[1];
     }
     // hunter: get between opponent racer and its next checkpoint (one ahead if opp is close)
     {
@@ -186,16 +202,16 @@ double evaluate(const State &s, bool mine) {
         if (dH > dO + 600) c = (c + 1) % ncpN;  // can't make it in time: go to the next one
         double gx = cpx[c], gy = cpy[c];
         double dh = dist(hunter.x, hunter.y, gx, gy);
-        score -= dh * 1.0;
+        score -= dh * P[2];
         // face opponent racer
         double want = atan2(orac.y - hunter.y, orac.x - hunter.x) * 180 / PI;
-        score -= fabs(normAng(want - hunter.ang)) * 2;
+        score -= fabs(normAng(want - hunter.ang)) * P[3];
         // being close to opponent racer is good
         double dr = dist(hunter.x, hunter.y, orac.x, orac.y);
-        score -= dr * 0.3;
+        score -= dr * P[4];
     }
     // small bonus for hunter not falling hopelessly behind on progress (timeout safety)
-    score += progress(hunter) * 0.05;
+    score += progress(hunter) * P[5];
     return score;
 }
 
@@ -211,6 +227,7 @@ double simulate(const Sol &sol, bool mine) {
             int idx = mine ? 2 + k : k;
             double r; int t;
             if (mine && oppPlanned) { r = oppRot[k][d]; t = oppThr[k][d]; }
+            else if (P[6] > 0 && mine && k != oppRacerIdx) hunterMove(s, idx, s.p[racerIdx], r, t);
             else heurMove(s.p[idx], r, t);
             applyMove(s.p[idx], r, t, s.boost[mine ? 1 : 0]);
         }
@@ -317,6 +334,7 @@ Sol search(bool mine, Sol *prev, double timeLimitMs, steady_clock::time_point st
 
 int main() {
     double timeScale = getenv("CG_TS") ? atof(getenv("CG_TS")) : 1.0;
+    if (getenv("CG_P")) { stringstream ss(getenv("CG_P")); string tok; int i = 0; while (getline(ss, tok, ',') && i < 8) { if (!tok.empty()) P[i] = atof(tok.c_str()); i++; } }
     cin >> laps >> ncpN;
     for (int i = 0; i < ncpN; i++) cin >> cpx[i] >> cpy[i];
     totalCps = laps * ncpN;
@@ -331,6 +349,10 @@ int main() {
         for (int i = 0; i < 4; i++) {
             int x, y, vx, vy, ang, nc;
             if (!(cin >> x >> y >> vx >> vy >> ang >> nc)) return 0;
+            if (turnNo > 0 && i >= 2) {
+                double pvx = cur.p[i].vx, pvy = cur.p[i].vy;
+                if (hypot(vx - pvx * 1.0, vy - pvy * 1.0) > 500 && hypot(vx, vy) > hypot(pvx, pvy) + 300) oppBoost = 0;
+            }
             if (lastCp[i] >= 0 && nc != lastCp[i]) { passed[i]++; timeoutT[i] = timeoutT[i ^ 1] = 100; }
             lastCp[i] = nc;
             Pod &p = cur.p[i];

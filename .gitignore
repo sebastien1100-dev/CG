@@ -3,3 +3,7 @@
 token
 device.json
 bot
+bot
+bot_*
+!bot_*.cpp
+!bot_*.py
