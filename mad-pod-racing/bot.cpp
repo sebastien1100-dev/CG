@@ -1,0 +1,403 @@
+// Mad Pod Racing - Gold+ bot: full physics simulation + evolutionary search.
+#pragma GCC optimize("O3,inline")
+#include <bits/stdc++.h>
+using namespace std;
+using namespace std::chrono;
+
+static const double PI = 3.14159265358979323846;
+static const int DEPTH = 6;
+static const int SHIELD = -1, BOOSTV = -2;
+
+struct Pod {
+    double x, y, vx, vy, ang;  // ang in degrees
+    int ncp, passed, shieldCd, timeout;
+    bool shieldOn;
+};
+
+int laps, ncpN, totalCps;
+double cpx[8], cpy[8];
+
+static inline uint32_t rng() {
+    static uint32_t s = 2463534242u;
+    s ^= s << 13; s ^= s >> 17; s ^= s << 5;
+    return s;
+}
+static inline double rnd01() { return (rng() & 0xFFFFFF) / double(0x1000000); }
+
+struct State {
+    Pod p[4];
+    int boost[2];
+};
+
+// collision time between moving points with relative pos d and rel vel v, radius r; within [0,lim]
+static inline double colTime(double dx, double dy, double dvx, double dvy, double r2, double lim) {
+    double a = dvx * dvx + dvy * dvy;
+    double c = dx * dx + dy * dy - r2;
+    if (c <= 0) {
+        // already overlapping: collide now if approaching
+        if (dx * dvx + dy * dvy < 0) return 0;
+        return -1;
+    }
+    if (a < 1e-9) return -1;
+    double b = 2 * (dx * dvx + dy * dvy);
+    if (b >= 0) return -1;
+    double disc = b * b - 4 * a * c;
+    if (disc < 0) return -1;
+    double t = (-b - sqrt(disc)) / (2 * a);
+    if (t < 0 || t > lim) return -1;
+    return t;
+}
+
+static inline void bounce(Pod &a, Pod &b) {
+    double m1 = a.shieldOn ? 10 : 1, m2 = b.shieldOn ? 10 : 1;
+    double mcoeff = (m1 + m2) / (m1 * m2);
+    double nx = a.x - b.x, ny = a.y - b.y;
+    double nn = nx * nx + ny * ny;
+    if (nn < 1) nn = 1;
+    double dvx = a.vx - b.vx, dvy = a.vy - b.vy;
+    double prod = nx * dvx + ny * dvy;
+    double fx = nx * prod / (nn * mcoeff), fy = ny * prod / (nn * mcoeff);
+    a.vx -= fx / m1; a.vy -= fy / m1; b.vx += fx / m2; b.vy += fy / m2;
+    double imp = sqrt(fx * fx + fy * fy);
+    if (imp > 0 && imp < 120) { fx *= 120 / imp; fy *= 120 / imp; }
+    a.vx -= fx / m1; a.vy -= fy / m1; b.vx += fx / m2; b.vy += fy / m2;
+}
+
+// apply rotation (delta degrees) and thrust code to pod; team boost counter
+static inline void applyMove(Pod &p, double rot, int thr, int &boost) {
+    p.ang += rot;
+    if (p.ang >= 360) p.ang -= 360; else if (p.ang < 0) p.ang += 360;
+    p.shieldOn = false;
+    if (thr == SHIELD) { p.shieldOn = true; p.shieldCd = 3; return; }
+    if (p.shieldCd > 0) { p.shieldCd--; return; }
+    double t = thr;
+    if (thr == BOOSTV) { if (boost > 0) { boost--; t = 650; } else t = 100; }
+    double r = p.ang * PI / 180;
+    p.vx += cos(r) * t;
+    p.vy += sin(r) * t;
+}
+
+// move all 4 pods one full turn with collisions; returns nothing
+static void movePods(State &s) {
+    double t = 0;
+    int lastA = -1, lastB = -1;
+    for (int guard = 0; guard < 20; guard++) {
+        double best = 2; int ba = -1, bb = -1;  // bb: 0..3 pod, 4 = checkpoint
+        double lim = 1 - t;
+        for (int i = 0; i < 4; i++) {
+            Pod &a = s.p[i];
+            for (int j = i + 1; j < 4; j++) {
+                if (i == lastA && j == lastB) continue;
+                Pod &b = s.p[j];
+                double ct = colTime(a.x - b.x, a.y - b.y, a.vx - b.vx, a.vy - b.vy, 640000.0, lim);
+                if (ct >= 0 && ct < best) { best = ct; ba = i; bb = j; }
+            }
+            int c = a.ncp;
+            double ct = colTime(a.x - cpx[c], a.y - cpy[c], a.vx, a.vy, 600.0 * 600.0 - 1, lim);
+            if (ct >= 0 && ct < best) { best = ct; ba = i; bb = 4; }
+        }
+        if (ba < 0) {
+            for (int i = 0; i < 4; i++) { s.p[i].x += s.p[i].vx * lim; s.p[i].y += s.p[i].vy * lim; }
+            break;
+        }
+        for (int i = 0; i < 4; i++) { s.p[i].x += s.p[i].vx * best; s.p[i].y += s.p[i].vy * best; }
+        t += best;
+        if (bb == 4) {
+            Pod &a = s.p[ba];
+            a.ncp = (a.ncp + 1) % ncpN; a.passed++; a.timeout = 100;
+            // team timeout reset for partner too
+            s.p[ba ^ 1].timeout = 100;
+            lastA = -1; lastB = -1;
+        } else {
+            bounce(s.p[ba], s.p[bb]);
+            lastA = ba; lastB = bb;
+        }
+    }
+    for (int i = 0; i < 4; i++) {
+        Pod &a = s.p[i];
+        a.x = round(a.x); a.y = round(a.y);
+        a.vx = trunc(a.vx * 0.85); a.vy = trunc(a.vy * 0.85);
+        a.timeout--;
+    }
+}
+
+static inline double dist(double ax, double ay, double bx, double by) { return sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by)); }
+
+static inline double progress(const Pod &p) {
+    if (p.passed >= totalCps) return 1e7;
+    return p.passed * 50000.0 - dist(p.x, p.y, cpx[p.ncp], cpy[p.ncp]);
+}
+
+static inline double normAng(double a) { while (a > 180) a -= 360; while (a < -180) a += 360; return a; }
+
+// heuristic racer move toward a point (used for opponent prediction)
+static inline void heurMove(const Pod &p, double &rot, int &thr) {
+    int c = p.ncp;
+    double tx = cpx[c] - 3 * p.vx, ty = cpy[c] - 3 * p.vy;
+    double want = atan2(ty - p.y, tx - p.x) * 180 / PI;
+    double da = normAng(want - p.ang);
+    rot = max(-18.0, min(18.0, da));
+    double rest = fabs(da) - fabs(rot);
+    thr = rest > 90 ? 0 : 100;
+}
+
+struct Sol {
+    double rot[2][DEPTH];
+    int thr[2][DEPTH];
+    double score;
+};
+
+// predicted opponent plan (from opponent search), indexed by turn
+double oppRot[2][DEPTH];
+int oppThr[2][DEPTH];
+bool oppPlanned = false;
+
+int racerIdx, oppRacerIdx;
+State cur;
+int turnNo = 0;
+
+double evaluate(const State &s, bool mine) {
+    // mine: evaluate from team 0 perspective (pods 0,1) vs pods 2,3
+    int a0 = mine ? 0 : 2, b0 = mine ? 2 : 0;
+    const Pod *me[2] = {&s.p[a0], &s.p[a0 + 1]};
+    const Pod *op[2] = {&s.p[b0], &s.p[b0 + 1]};
+    double pm0 = progress(*me[0]), pm1 = progress(*me[1]);
+    double po0 = progress(*op[0]), po1 = progress(*op[1]);
+    if (max(pm0, pm1) >= 1e7) return 1e12;
+    if (max(po0, po1) >= 1e7) return -1e12;
+    int myTo = min(me[0]->timeout, me[1]->timeout);
+    (void)myTo;
+    if (me[0]->timeout <= 0 && me[1]->timeout <= 0) return -1e12;
+    int ri = mine ? racerIdx : oppRacerIdx;
+    int oi = mine ? oppRacerIdx : racerIdx;
+    const Pod &racer = *me[ri], &hunter = *me[1 - ri];
+    const Pod &orac = *op[oi];
+    double score = (progress(racer) - progress(orac)) * 10;
+    // racer facing next checkpoint (helps after cp passage)
+    {
+        double want = atan2(cpy[racer.ncp] - racer.y, cpx[racer.ncp] - racer.x) * 180 / PI;
+        score -= fabs(normAng(want - racer.ang)) * 3;
+    }
+    // hunter: get between opponent racer and its next checkpoint (one ahead if opp is close)
+    {
+        int c = orac.ncp;
+        double dO = dist(orac.x, orac.y, cpx[c], cpy[c]);
+        double dH = dist(hunter.x, hunter.y, cpx[c], cpy[c]);
+        if (dH > dO + 600) c = (c + 1) % ncpN;  // can't make it in time: go to the next one
+        double gx = cpx[c], gy = cpy[c];
+        double dh = dist(hunter.x, hunter.y, gx, gy);
+        score -= dh * 1.0;
+        // face opponent racer
+        double want = atan2(orac.y - hunter.y, orac.x - hunter.x) * 180 / PI;
+        score -= fabs(normAng(want - hunter.ang)) * 2;
+        // being close to opponent racer is good
+        double dr = dist(hunter.x, hunter.y, orac.x, orac.y);
+        score -= dr * 0.3;
+    }
+    // small bonus for hunter not falling hopelessly behind on progress (timeout safety)
+    score += progress(hunter) * 0.05;
+    return score;
+}
+
+// simulate solution for team (mine=true: my pods controlled by sol, opp by plan/heuristic)
+double simulate(const Sol &sol, bool mine) {
+    State s = cur;
+    for (int d = 0; d < DEPTH; d++) {
+        for (int k = 0; k < 2; k++) {
+            int idx = mine ? k : 2 + k;
+            applyMove(s.p[idx], sol.rot[k][d], sol.thr[k][d], s.boost[mine ? 0 : 1]);
+        }
+        for (int k = 0; k < 2; k++) {
+            int idx = mine ? 2 + k : k;
+            double r; int t;
+            if (mine && oppPlanned) { r = oppRot[k][d]; t = oppThr[k][d]; }
+            else heurMove(s.p[idx], r, t);
+            applyMove(s.p[idx], r, t, s.boost[mine ? 1 : 0]);
+        }
+        movePods(s);
+        if (progress(s.p[0]) >= 1e7 || progress(s.p[1]) >= 1e7 || progress(s.p[2]) >= 1e7 || progress(s.p[3]) >= 1e7) break;
+    }
+    return evaluate(s, mine);
+}
+
+static inline void randomGene(Sol &s, int k, int d, double amp, bool allowSpecial) {
+    double r = rnd01();
+    if (r < 0.15) s.rot[k][d] = -18; else if (r < 0.3) s.rot[k][d] = 18;
+    else if (r < 0.45) s.rot[k][d] = 0;
+    else s.rot[k][d] = (rnd01() * 2 - 1) * 18;
+    double q = rnd01();
+    if (allowSpecial && q < 0.03) s.thr[k][d] = SHIELD;
+    else if (allowSpecial && q < 0.05) s.thr[k][d] = BOOSTV;
+    else if (q < 0.4) s.thr[k][d] = 100;
+    else if (q < 0.5) s.thr[k][d] = 0;
+    else s.thr[k][d] = (int)(rnd01() * 101);
+    (void)amp;
+}
+
+static void mutate(Sol &s, double amp) {
+    int k = rng() & 1, d = rng() % DEPTH;
+    int what = rng() % 3;
+    if (what == 0) {
+        s.rot[k][d] = max(-18.0, min(18.0, s.rot[k][d] + (rnd01() * 2 - 1) * 36 * amp));
+    } else if (what == 1) {
+        if (s.thr[k][d] < 0 || rnd01() < 0.08) randomGene(s, k, d, amp, d == 0 || rnd01() < 0.3);
+        else s.thr[k][d] = max(0, min(100, (int)(s.thr[k][d] + (rnd01() * 2 - 1) * 100 * amp)));
+    } else {
+        randomGene(s, k, d, amp, true);
+    }
+}
+
+// shift a solution by one turn
+static void shiftSol(Sol &s) {
+    for (int k = 0; k < 2; k++) {
+        for (int d = 0; d + 1 < DEPTH; d++) { s.rot[k][d] = s.rot[k][d + 1]; s.thr[k][d] = s.thr[k][d + 1]; }
+        randomGene(s, k, DEPTH - 1, 1, false);
+        s.thr[k][DEPTH - 1] = 100;
+    }
+}
+
+static Sol heuristicSol(bool mine) {
+    // build a heuristic solution by simulating heuristic racer for both pods
+    Sol so;
+    State s = cur;
+    for (int d = 0; d < DEPTH; d++) {
+        for (int k = 0; k < 2; k++) {
+            int idx = mine ? k : 2 + k;
+            double r; int t;
+            heurMove(s.p[idx], r, t);
+            so.rot[k][d] = r; so.thr[k][d] = t;
+        }
+        for (int k = 0; k < 4; k++) {
+            double r; int t; heurMove(s.p[k], r, t);
+            applyMove(s.p[k], r, t, s.boost[k / 2]);
+        }
+        movePods(s);
+    }
+    return so;
+}
+
+Sol search(bool mine, Sol *prev, double timeLimitMs, steady_clock::time_point start, int &iters) {
+    const int POP = 8;
+    vector<Sol> pop(POP);
+    int n = 0;
+    if (prev) { pop[n] = *prev; n++; }
+    pop[n++] = heuristicSol(mine);
+    while (n < POP) {
+        Sol s = pop[rng() % max(1, n)];
+        for (int m = 0; m < 3; m++) mutate(s, 1.0);
+        pop[n++] = s;
+    }
+    for (auto &s : pop) s.score = simulate(s, mine);
+    iters = 0;
+    while (true) {
+        if ((iters & 15) == 0) {
+            double el = duration<double, milli>(steady_clock::now() - start).count();
+            if (el > timeLimitMs) break;
+        }
+        iters++;
+        double progressFrac = min(1.0, duration<double, milli>(steady_clock::now() - start).count() / timeLimitMs);
+        double amp = 1.0 - 0.9 * progressFrac;
+        int pi = rng() % POP;
+        Sol c = pop[pi];
+        if (rnd01() < 0.2) {
+            const Sol &o = pop[rng() % POP];
+            for (int k = 0; k < 2; k++) if (rng() & 1) for (int d = 0; d < DEPTH; d++) { c.rot[k][d] = o.rot[k][d]; c.thr[k][d] = o.thr[k][d]; }
+        }
+        int nm = 1 + (rng() % 2);
+        for (int m = 0; m < nm; m++) mutate(c, amp);
+        c.score = simulate(c, mine);
+        int worst = 0;
+        for (int i = 1; i < POP; i++) if (pop[i].score < pop[worst].score) worst = i;
+        if (c.score > pop[worst].score) pop[worst] = c;
+    }
+    int b = 0;
+    for (int i = 1; i < POP; i++) if (pop[i].score > pop[b].score) b = i;
+    return pop[b];
+}
+
+int main() {
+    double timeScale = getenv("CG_TS") ? atof(getenv("CG_TS")) : 1.0;
+    cin >> laps >> ncpN;
+    for (int i = 0; i < ncpN; i++) cin >> cpx[i] >> cpy[i];
+    totalCps = laps * ncpN;
+    int passed[4] = {0, 0, 0, 0}, lastCp[4] = {-1, -1, -1, -1};
+    int myBoost = 1, oppBoost = 1;
+    int shieldCd[4] = {0, 0, 0, 0};
+    int timeoutT[4] = {100, 100, 100, 100};
+    Sol best, oppBest;
+    bool haveBest = false, haveOpp = false;
+    while (true) {
+        auto start = steady_clock::now();
+        for (int i = 0; i < 4; i++) {
+            int x, y, vx, vy, ang, nc;
+            if (!(cin >> x >> y >> vx >> vy >> ang >> nc)) return 0;
+            if (lastCp[i] >= 0 && nc != lastCp[i]) { passed[i]++; timeoutT[i] = timeoutT[i ^ 1] = 100; }
+            lastCp[i] = nc;
+            Pod &p = cur.p[i];
+            p.x = x; p.y = y; p.vx = vx; p.vy = vy; p.ang = ang; p.ncp = nc; p.passed = passed[i];
+            p.shieldCd = shieldCd[i]; p.shieldOn = false; p.timeout = timeoutT[i];
+        }
+        if (turnNo == 0) {
+            for (int i = 0; i < 4; i++) {
+                Pod &p = cur.p[i];
+                p.ang = atan2(cpy[p.ncp] - p.y, cpx[p.ncp] - p.x) * 180 / PI;
+                if (p.ang < 0) p.ang += 360;
+            }
+        }
+        // opponent boost detection: crude (speed jump)
+        cur.boost[0] = myBoost; cur.boost[1] = oppBoost;
+        racerIdx = progress(cur.p[0]) >= progress(cur.p[1]) ? 0 : 1;
+        oppRacerIdx = progress(cur.p[2]) >= progress(cur.p[3]) ? 0 : 1;
+
+        double total = (turnNo == 0 ? 600 : 62) * timeScale;
+        int it1 = 0, it2 = 0;
+        bool useOpp = getenv("CG_OPP") != nullptr;
+        oppPlanned = false;
+        if (useOpp) {
+            if (haveOpp) shiftSol(oppBest);
+            oppBest = search(false, haveOpp ? &oppBest : nullptr, total * 0.3, start, it1);
+            haveOpp = true;
+            for (int k = 0; k < 2; k++) for (int d = 0; d < DEPTH; d++) { oppRot[k][d] = oppBest.rot[k][d]; oppThr[k][d] = oppBest.thr[k][d]; }
+            oppPlanned = true;
+        }
+        // 2) my search
+        if (haveBest) shiftSol(best);
+        best = search(true, haveBest ? &best : nullptr, total, start, it2);
+        haveBest = true;
+
+        for (int k = 0; k < 2; k++) {
+            Pod &p = cur.p[k];
+            double a = (p.ang + best.rot[k][0]) * PI / 180;
+            int tx = (int)round(p.x + cos(a) * 10000), ty = (int)round(p.y + sin(a) * 10000);
+            int t = best.thr[k][0];
+            if (shieldCd[k] > 0) shieldCd[k]--;
+            if (t == SHIELD) { cout << tx << " " << ty << " SHIELD\n"; shieldCd[k] = 3; }
+            else if (t == BOOSTV && myBoost > 0) { cout << tx << " " << ty << " BOOST\n"; myBoost = 0; }
+            else cout << tx << " " << ty << " " << (t < 0 ? 100 : t) << "\n";
+        }
+        cout.flush();
+        for (int i = 0; i < 4; i++) timeoutT[i]--;
+        {
+            State s2 = cur;
+            for (int k = 0; k < 2; k++) applyMove(s2.p[k], best.rot[k][0], best.thr[k][0], s2.boost[0]);
+            for (int k = 0; k < 2; k++) applyMove(s2.p[2 + k], oppRot[k][0], oppThr[k][0], s2.boost[1]);
+            movePods(s2);
+            cerr << "pred0 " << s2.p[0].x << " " << s2.p[0].y << " " << s2.p[0].vx << " " << s2.p[0].vy << " a=" << s2.p[0].ang << " thr=" << best.thr[0][0] << " rot=" << best.rot[0][0] << endl;
+            cerr << "now0 " << cur.p[0].x << " " << cur.p[0].y << " " << cur.p[0].vx << " " << cur.p[0].vy << " a=" << cur.p[0].ang << " ncp=" << cur.p[0].ncp << " racer=" << racerIdx << endl;
+        }
+        if (getenv("CG_DBG")) {
+            State s2 = cur;
+            for (int d = 0; d < DEPTH; d++) {
+                for (int k = 0; k < 2; k++) applyMove(s2.p[k], best.rot[k][d], best.thr[k][d], s2.boost[0]);
+                for (int k = 0; k < 2; k++) applyMove(s2.p[2 + k], oppRot[k][d], oppThr[k][d], s2.boost[1]);
+                movePods(s2);
+                cerr << "  d" << d;
+                for (int k = 0; k < 4; k++) cerr << " [" << s2.p[k].x << "," << s2.p[k].y << " p" << s2.p[k].passed << " " << (int)progress(s2.p[k]) << "]";
+                cerr << " th=" << best.thr[0][d] << "/" << best.thr[1][d] << endl;
+            }
+            cerr << "  eval=" << evaluate(s2, true) << endl;
+        }
+        cerr << "t=" << turnNo << " it=" << it1 << "/" << it2 << " sc=" << (long long)best.score << endl;
+        turnNo++;
+    }
+}
