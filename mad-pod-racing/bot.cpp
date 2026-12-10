@@ -184,6 +184,12 @@ double evaluate(const State &s, bool mine) {
     int myTo = min(me[0]->timeout, me[1]->timeout);
     (void)myTo;
     if (me[0]->timeout <= 0 && me[1]->timeout <= 0) return -1e12;
+    if (!mine && P[7] > 0) {
+        // pure race evaluation for opponent racer prediction
+        const Pod &r = *me[oppRacerIdx];
+        double want = atan2(cpy[r.ncp] - r.y, cpx[r.ncp] - r.x) * 180 / PI;
+        return progress(r) * 10 - fabs(normAng(want - r.ang)) * P[1];
+    }
     int ri = mine ? racerIdx : oppRacerIdx;
     int oi = mine ? oppRacerIdx : racerIdx;
     const Pod &racer = *me[ri], &hunter = *me[1 - ri];
@@ -226,7 +232,7 @@ double simulate(const Sol &sol, bool mine) {
         for (int k = 0; k < 2; k++) {
             int idx = mine ? 2 + k : k;
             double r; int t;
-            if (mine && oppPlanned) { r = oppRot[k][d]; t = oppThr[k][d]; }
+            if (mine && oppPlanned && (P[7] <= 0 || k == oppRacerIdx)) { r = oppRot[k][d]; t = oppThr[k][d]; }
             else if (P[6] > 0 && mine && k != oppRacerIdx) hunterMove(s, idx, s.p[racerIdx], r, t);
             else heurMove(s.p[idx], r, t);
             applyMove(s.p[idx], r, t, s.boost[mine ? 1 : 0]);
@@ -373,11 +379,11 @@ int main() {
 
         double total = (turnNo == 0 ? 600 : 62) * timeScale;
         int it1 = 0, it2 = 0;
-        bool useOpp = getenv("CG_OPP") != nullptr;
+        bool useOpp = getenv("CG_OPP") != nullptr || P[7] > 0;
         oppPlanned = false;
         if (useOpp) {
             if (haveOpp) shiftSol(oppBest);
-            oppBest = search(false, haveOpp ? &oppBest : nullptr, total * 0.3, start, it1);
+            oppBest = search(false, haveOpp ? &oppBest : nullptr, total * (P[7] > 0 ? P[7] : 0.3), start, it1);
             haveOpp = true;
             for (int k = 0; k < 2; k++) for (int d = 0; d < DEPTH; d++) { oppRot[k][d] = oppBest.rot[k][d]; oppThr[k][d] = oppBest.thr[k][d]; }
             oppPlanned = true;
