@@ -1,0 +1,4 @@
+# Never commit CodinGame tokens
+.config/
+token
+device.json
