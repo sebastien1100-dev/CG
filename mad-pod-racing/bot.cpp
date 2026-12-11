@@ -12,7 +12,8 @@ bool SHIELDMODEL = true;
 int GA_POP = 16;
 double INTER = 1;
 bool HSEED = true, MSEED = false;
-double ROBUST = 0.5, HOFF = 0;
+double ROBUST = 0.25, HOFF = 0;
+bool DRIFT3 = true;
 bool FULLDBG = false;
 double HR_LEAD = 3, HR_ANG = 90;
 double HMT = 1.0, HM_SW = 1500, HM_PARK = 0, HM_LEAD = 4;  // thrust factor of the predicted opponent blocker  // max thrust (200 in Legend, 100 below)
@@ -261,8 +262,11 @@ double simulate(const Sol &sol, bool mine) {
     double a = simulate1(sol, mine);
     double save = P[6]; P[6] = 0;
     double b = simulate1(sol, mine);
+    if (!DRIFT3) { P[6] = save; return a * (1 - ROBUST) + b * ROBUST; }
+    P[6] = -1;
+    double c = simulate1(sol, mine);
     P[6] = save;
-    return a * (1 - ROBUST) + b * ROBUST;
+    return a * (1 - 2 * ROBUST) + (b + c) * ROBUST;
 }
 double simulate1(const Sol &sol, bool mine) {
     State s = cur;
@@ -278,6 +282,7 @@ double simulate1(const Sol &sol, bool mine) {
             if (!mine && myPlanned) { r = myRot[k][d]; t = myThr[k][d]; }
             else if (mine && oppPlanned && (P[7] <= 0 || k == oppRacerIdx)) { r = oppRot[k][d]; t = oppThr[k][d]; }
             else if (P[6] > 0 && mine && k != oppRacerIdx) hunterMove(s, idx, s.p[racerIdx], r, t);
+            else if (P[6] < 0 && mine && k != oppRacerIdx) { r = 0; t = 0; }
             else heurMove(s.p[idx], r, t);
             applyMove(s.p[idx], r, t, s.boost[mine ? 1 : 0]);
         }
@@ -400,6 +405,7 @@ int main() {
     if (getenv("CG_HMPARK")) HM_PARK = atof(getenv("CG_HMPARK"));
     if (getenv("CG_HMLEAD")) HM_LEAD = atof(getenv("CG_HMLEAD"));
     if (getenv("CG_HOFF")) HOFF = atof(getenv("CG_HOFF"));
+    if (getenv("CG_NODRIFT")) DRIFT3 = false;
     if (getenv("CG_ROBUST")) ROBUST = atof(getenv("CG_ROBUST"));
     if (getenv("CG_MSEED")) MSEED = true;
     if (getenv("CG_NOHSEED")) HSEED = false;
