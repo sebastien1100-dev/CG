@@ -9,6 +9,9 @@ static const int DEPTH = 8;
 static const int SHIELD = -1, BOOSTV = -2;
 int MAXT = 200;
 bool SHIELDMODEL = true;
+int GA_POP = 16;
+bool FULLDBG = false;
+double HR_LEAD = 3, HR_ANG = 90;
 double HMT = 1.0, HM_SW = 1500, HM_PARK = 0, HM_LEAD = 4;  // thrust factor of the predicted opponent blocker  // max thrust (200 in Legend, 100 below)
 
 struct Pod {
@@ -137,12 +140,12 @@ static inline double normAng(double a) { while (a > 180) a -= 360; while (a < -1
 // heuristic racer move toward a point (used for opponent prediction)
 static inline void heurMove(const Pod &p, double &rot, int &thr) {
     int c = p.ncp;
-    double tx = cpx[c] - 3 * p.vx, ty = cpy[c] - 3 * p.vy;
+    double tx = cpx[c] - HR_LEAD * p.vx, ty = cpy[c] - HR_LEAD * p.vy;
     double want = atan2(ty - p.y, tx - p.x) * 180 / PI;
     double da = normAng(want - p.ang);
     rot = max(-18.0, min(18.0, da));
     double rest = fabs(da) - fabs(rot);
-    thr = rest > 90 ? 0 : MAXT;
+    thr = rest > HR_ANG ? 0 : MAXT;
 }
 
 // heuristic hunter (opponent blocker model): go to the target racer's next checkpoint, or ram it
@@ -324,7 +327,7 @@ static Sol heuristicSol(bool mine) {
 }
 
 Sol search(bool mine, Sol *prev, double timeLimitMs, steady_clock::time_point start, int &iters) {
-    const int POP = 8;
+    const int POP = GA_POP;
     vector<Sol> pop(POP);
     int n = 0;
     if (prev) { pop[n] = *prev; n++; }
@@ -369,6 +372,9 @@ int main() {
     if (getenv("CG_HMSW")) HM_SW = atof(getenv("CG_HMSW"));
     if (getenv("CG_HMPARK")) HM_PARK = atof(getenv("CG_HMPARK"));
     if (getenv("CG_HMLEAD")) HM_LEAD = atof(getenv("CG_HMLEAD"));
+    if (getenv("CG_POP")) GA_POP = atoi(getenv("CG_POP"));
+    if (getenv("CG_HRLEAD")) HR_LEAD = atof(getenv("CG_HRLEAD"));
+    if (getenv("CG_HRANG")) HR_ANG = atof(getenv("CG_HRANG"));
     if (getenv("CG_HMT")) HMT = atof(getenv("CG_HMT"));
     if (getenv("CG_NOSHM")) SHIELDMODEL = false;
     if (getenv("CG_MAXT")) MAXT = atoi(getenv("CG_MAXT"));
@@ -438,6 +444,16 @@ int main() {
         best = search(true, haveBest ? &best : nullptr, total, start, it2);
         haveBest = true;
 
+        {
+            cerr << "P";
+            for (int k = 0; k < 4; k++) cerr << " " << (int)cur.p[k].x << "," << (int)cur.p[k].y << ",c" << cur.p[k].passed;
+            cerr << " R" << racerIdx << oppRacerIdx << endl;
+            if (getenv("CG_FULL") || FULLDBG) {
+                cerr << "S";
+                for (int k = 0; k < 4; k++) cerr << " " << (int)cur.p[k].x << " " << (int)cur.p[k].y << " " << (int)cur.p[k].vx << " " << (int)cur.p[k].vy << " " << (int)cur.p[k].ang << " " << cur.p[k].ncp;
+                cerr << endl;
+            }
+        }
         for (int k = 0; k < 2; k++) {
             Pod &p = cur.p[k];
             double a = (p.ang + best.rot[k][0]) * PI / 180;
@@ -455,9 +471,7 @@ int main() {
             for (int k = 0; k < 2; k++) applyMove(s2.p[k], best.rot[k][0], best.thr[k][0], s2.boost[0]);
             for (int k = 0; k < 2; k++) applyMove(s2.p[2 + k], oppRot[k][0], oppThr[k][0], s2.boost[1]);
             movePods(s2);
-            cerr << "P";
-            for (int k = 0; k < 4; k++) cerr << " " << (int)cur.p[k].x << "," << (int)cur.p[k].y << ",c" << cur.p[k].passed;
-            cerr << " R" << racerIdx << oppRacerIdx << endl;
+
         }
         if (getenv("CG_DBG")) {
             State s2 = cur;
