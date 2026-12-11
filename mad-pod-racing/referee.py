@@ -134,9 +134,9 @@ def main():
                     if boost[pl] > 0:
                         boost[pl] -= 1; t = 650
                     else:
-                        t = 100
+                        t = 200
                 else:
-                    t = int(th)
+                    t = max(0, min(200, int(th)))
                 r = math.radians(p.ang)
                 p.vx += math.cos(r) * t
                 p.vy += math.sin(r) * t

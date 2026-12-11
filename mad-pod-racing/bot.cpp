@@ -7,6 +7,7 @@ using namespace std::chrono;
 static const double PI = 3.14159265358979323846;
 static const int DEPTH = 8;
 static const int SHIELD = -1, BOOSTV = -2;
+int MAXT = 200;  // max thrust (200 in Legend, 100 below)
 
 struct Pod {
     double x, y, vx, vy, ang;  // ang in degrees
@@ -71,7 +72,7 @@ static inline void applyMove(Pod &p, double rot, int thr, int &boost) {
     if (thr == SHIELD) { p.shieldOn = true; p.shieldCd = 3; return; }
     if (p.shieldCd > 0) { p.shieldCd--; return; }
     double t = thr;
-    if (thr == BOOSTV) { if (boost > 0) { boost--; t = 650; } else t = 100; }
+    if (thr == BOOSTV) { if (boost > 0) { boost--; t = 650; } else t = MAXT; }
     double r = p.ang * PI / 180;
     p.vx += cos(r) * t;
     p.vy += sin(r) * t;
@@ -138,7 +139,7 @@ static inline void heurMove(const Pod &p, double &rot, int &thr) {
     double da = normAng(want - p.ang);
     rot = max(-18.0, min(18.0, da));
     double rest = fabs(da) - fabs(rot);
-    thr = rest > 90 ? 0 : 100;
+    thr = rest > 90 ? 0 : MAXT;
 }
 
 // heuristic hunter (opponent blocker model): go to the target racer's next checkpoint, or ram it
@@ -153,7 +154,7 @@ static inline void hunterMove(const State &s, int idx, const Pod &tgt, double &r
     double want = atan2(ty - p.y, tx - p.x) * 180 / PI;
     double da = normAng(want - p.ang);
     rot = max(-18.0, min(18.0, da));
-    thr = fabs(da) > 90 ? 20 : 100;
+    thr = fabs(da) > 90 ? MAXT / 5 : MAXT;
 }
 
 struct Sol {
@@ -251,9 +252,9 @@ static inline void randomGene(Sol &s, int k, int d, double amp, bool allowSpecia
     double q = rnd01();
     if (allowSpecial && q < 0.03) s.thr[k][d] = SHIELD;
     else if (allowSpecial && q < 0.05) s.thr[k][d] = BOOSTV;
-    else if (q < 0.4) s.thr[k][d] = 100;
+    else if (q < 0.4) s.thr[k][d] = MAXT;
     else if (q < 0.5) s.thr[k][d] = 0;
-    else s.thr[k][d] = (int)(rnd01() * 101);
+    else s.thr[k][d] = (int)(rnd01() * (MAXT + 1));
     (void)amp;
 }
 
@@ -264,7 +265,7 @@ static void mutate(Sol &s, double amp) {
         s.rot[k][d] = max(-18.0, min(18.0, s.rot[k][d] + (rnd01() * 2 - 1) * 36 * amp));
     } else if (what == 1) {
         if (s.thr[k][d] < 0 || rnd01() < 0.08) randomGene(s, k, d, amp, d == 0 || rnd01() < 0.3);
-        else s.thr[k][d] = max(0, min(100, (int)(s.thr[k][d] + (rnd01() * 2 - 1) * 100 * amp)));
+        else s.thr[k][d] = max(0, min(MAXT, (int)(s.thr[k][d] + (rnd01() * 2 - 1) * MAXT * amp)));
     } else {
         randomGene(s, k, d, amp, true);
     }
@@ -275,7 +276,7 @@ static void shiftSol(Sol &s) {
     for (int k = 0; k < 2; k++) {
         for (int d = 0; d + 1 < DEPTH; d++) { s.rot[k][d] = s.rot[k][d + 1]; s.thr[k][d] = s.thr[k][d + 1]; }
         randomGene(s, k, DEPTH - 1, 1, false);
-        s.thr[k][DEPTH - 1] = 100;
+        s.thr[k][DEPTH - 1] = MAXT;
     }
 }
 
@@ -341,6 +342,7 @@ Sol search(bool mine, Sol *prev, double timeLimitMs, steady_clock::time_point st
 int main() {
     double timeScale = getenv("CG_TS") ? atof(getenv("CG_TS")) : 1.0;
     if (getenv("CG_P")) { stringstream ss(getenv("CG_P")); string tok; int i = 0; while (getline(ss, tok, ',') && i < 8) { if (!tok.empty()) P[i] = atof(tok.c_str()); i++; } }
+    if (getenv("CG_MAXT")) MAXT = atoi(getenv("CG_MAXT"));
     cin >> laps >> ncpN;
     for (int i = 0; i < ncpN; i++) cin >> cpx[i] >> cpy[i];
     totalCps = laps * ncpN;
@@ -401,7 +403,7 @@ int main() {
             if (shieldCd[k] > 0) shieldCd[k]--;
             if (t == SHIELD) { cout << tx << " " << ty << " SHIELD\n"; shieldCd[k] = 3; }
             else if (t == BOOSTV && myBoost > 0) { cout << tx << " " << ty << " BOOST\n"; myBoost = 0; }
-            else cout << tx << " " << ty << " " << (t < 0 ? 100 : t) << "\n";
+            else cout << tx << " " << ty << " " << (t < 0 ? MAXT : t) << "\n";
         }
         cout.flush();
         for (int i = 0; i < 4; i++) timeoutT[i]--;
@@ -410,8 +412,9 @@ int main() {
             for (int k = 0; k < 2; k++) applyMove(s2.p[k], best.rot[k][0], best.thr[k][0], s2.boost[0]);
             for (int k = 0; k < 2; k++) applyMove(s2.p[2 + k], oppRot[k][0], oppThr[k][0], s2.boost[1]);
             movePods(s2);
-            cerr << "pred0 " << s2.p[0].x << " " << s2.p[0].y << " " << s2.p[0].vx << " " << s2.p[0].vy << " a=" << s2.p[0].ang << " thr=" << best.thr[0][0] << " rot=" << best.rot[0][0] << endl;
-            cerr << "now0 " << cur.p[0].x << " " << cur.p[0].y << " " << cur.p[0].vx << " " << cur.p[0].vy << " a=" << cur.p[0].ang << " ncp=" << cur.p[0].ncp << " racer=" << racerIdx << endl;
+            cerr << "P";
+            for (int k = 0; k < 4; k++) cerr << " " << (int)cur.p[k].x << "," << (int)cur.p[k].y << ",c" << cur.p[k].passed;
+            cerr << " R" << racerIdx << oppRacerIdx << endl;
         }
         if (getenv("CG_DBG")) {
             State s2 = cur;
