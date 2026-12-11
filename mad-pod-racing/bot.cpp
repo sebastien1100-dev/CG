@@ -357,6 +357,7 @@ int main() {
         for (int i = 0; i < 4; i++) {
             int x, y, vx, vy, ang, nc;
             if (!(cin >> x >> y >> vx >> vy >> ang >> nc)) return 0;
+            if (i == 0) start = steady_clock::now();  // turn timer starts when input arrives
             if (turnNo > 0 && i >= 2) {
                 double pvx = cur.p[i].vx, pvy = cur.p[i].vy;
                 if (hypot(vx - pvx * 1.0, vy - pvy * 1.0) > 500 && hypot(vx, vy) > hypot(pvx, pvy) + 300) oppBoost = 0;
@@ -379,7 +380,7 @@ int main() {
         racerIdx = progress(cur.p[0]) >= progress(cur.p[1]) ? 0 : 1;
         oppRacerIdx = progress(cur.p[2]) >= progress(cur.p[3]) ? 0 : 1;
 
-        double total = (turnNo == 0 ? 600 : 62) * timeScale;
+        double total = (turnNo == 0 ? 600 : 48) * timeScale;
         int it1 = 0, it2 = 0;
         bool useOpp = getenv("CG_OPP") != nullptr || P[7] > 0;
         oppPlanned = false;
