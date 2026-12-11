@@ -14,6 +14,7 @@ double INTER = 1;
 bool HSEED = true, MSEED = false;
 double ROBUST = 0.3, HOFF = 0;
 bool DRIFT3 = false;
+bool CONT = true; double FINB = 100000;
 bool ORACE = true;
 int OR_IT = 200;
 double OR_ANG = 50;
@@ -141,7 +142,7 @@ static void movePods(State &s) {
 static inline double dist(double ax, double ay, double bx, double by) { return sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by)); }
 
 static inline double progress(const Pod &p) {
-    if (p.passed >= totalCps) return 1e7;
+    if (p.passed >= totalCps) return CONT ? p.passed * 50000.0 + FINB : 1e7;
     return p.passed * 50000.0 - dist(p.x, p.y, cpx[p.ncp], cpy[p.ncp]);
 }
 
@@ -208,7 +209,7 @@ double orRot[DEPTH]; int orThr[DEPTH]; bool orPlanned = false;
 
 int racerIdx, oppRacerIdx;
 double HYST = 1500;
-double URG = 45;
+double URG = 45, URGW = 3;
 bool USEOPP = false;
 double P[8] = {10, 3, 1.0, 2, 3, 0.05, 1, 0};
 State cur;
@@ -221,11 +222,13 @@ double evaluate(const State &s, bool mine) {
     const Pod *op[2] = {&s.p[b0], &s.p[b0 + 1]};
     double pm0 = progress(*me[0]), pm1 = progress(*me[1]);
     double po0 = progress(*op[0]), po1 = progress(*op[1]);
-    if (max(pm0, pm1) >= 1e7) return 1e12;
-    if (max(po0, po1) >= 1e7) return -1e12;
+    if (!CONT) {
+        if (max(pm0, pm1) >= 1e7) return 1e12;
+        if (max(po0, po1) >= 1e7) return -1e12;
+    }
     int myTo = min(me[0]->timeout, me[1]->timeout);
     (void)myTo;
-    if (me[0]->timeout <= 0 && me[1]->timeout <= 0) return -1e12;
+    if (me[0]->timeout <= 0 && me[1]->timeout <= 0) return CONT ? -1e9 : -1e12;
     if (!mine && P[7] > 0) {
         // pure race evaluation for opponent racer prediction
         const Pod &r = *me[oppRacerIdx];
@@ -278,7 +281,7 @@ double evaluate(const State &s, bool mine) {
             else {
                 double d0 = dist(me[0]->x, me[0]->y, cpx[me[0]->ncp], cpy[me[0]->ncp]);
                 double d1 = dist(me[1]->x, me[1]->y, cpx[me[1]->ncp], cpy[me[1]->ncp]);
-                score -= min(d0, d1) * P[0] * 3 * frac;
+                score -= min(d0, d1) * P[0] * URGW * frac;
             }
         }
     }
@@ -473,6 +476,9 @@ Sol search(bool mine, Sol *prev, double timeLimitMs, steady_clock::time_point st
 int main() {
     double timeScale = getenv("CG_TS") ? atof(getenv("CG_TS")) : 1.0;
     if (getenv("CG_P")) { stringstream ss(getenv("CG_P")); string tok; int i = 0; while (getline(ss, tok, ',') && i < 8) { if (!tok.empty()) P[i] = atof(tok.c_str()); i++; } }
+    if (getenv("CG_URGW")) URGW = atof(getenv("CG_URGW"));
+    if (getenv("CG_NOCONT")) CONT = false;
+    if (getenv("CG_FINB")) FINB = atof(getenv("CG_FINB"));
     if (getenv("CG_URG")) URG = atof(getenv("CG_URG"));
     if (getenv("CG_HYST")) HYST = atof(getenv("CG_HYST"));
     if (getenv("CG_HMSW")) HM_SW = atof(getenv("CG_HMSW"));
