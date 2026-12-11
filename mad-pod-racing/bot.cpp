@@ -12,7 +12,7 @@ bool SHIELDMODEL = true;
 int GA_POP = 16;
 double INTER = 1;
 bool HSEED = true, MSEED = false;
-double ROBUST = 0, HOFF = 0;
+double ROBUST = 0.3, HOFF = 0;
 bool FULLDBG = false;
 double HR_LEAD = 3, HR_ANG = 90;
 double HMT = 1.0, HM_SW = 1500, HM_PARK = 0, HM_LEAD = 4;  // thrust factor of the predicted opponent blocker  // max thrust (200 in Legend, 100 below)
