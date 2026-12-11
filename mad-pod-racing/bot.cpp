@@ -7,7 +7,8 @@ using namespace std::chrono;
 static const double PI = 3.14159265358979323846;
 static const int DEPTH = 8;
 static const int SHIELD = -1, BOOSTV = -2;
-int MAXT = 200;  // max thrust (200 in Legend, 100 below)
+int MAXT = 200;
+bool SHIELDMODEL = true;  // max thrust (200 in Legend, 100 below)
 
 struct Pod {
     double x, y, vx, vy, ang;  // ang in degrees
@@ -155,6 +156,11 @@ static inline void hunterMove(const State &s, int idx, const Pod &tgt, double &r
     double da = normAng(want - p.ang);
     rot = max(-18.0, min(18.0, da));
     thr = fabs(da) > 90 ? MAXT / 5 : MAXT;
+    // predicted ram: shield when about to hit the target
+    if (SHIELDMODEL) {
+        double nx = p.x + p.vx - tgt.x - tgt.vx, ny = p.y + p.vy - tgt.y - tgt.vy;
+        if (nx * nx + ny * ny < 850.0 * 850.0 && p.shieldCd == 0) thr = SHIELD;
+    }
 }
 
 struct Sol {
@@ -163,12 +169,18 @@ struct Sol {
     double score;
 };
 
+// my previous plan (shifted), used as my pods' moves inside the opponent search
+double myRot[2][DEPTH];
+int myThr[2][DEPTH];
+bool myPlanned = false;
 // predicted opponent plan (from opponent search), indexed by turn
 double oppRot[2][DEPTH];
 int oppThr[2][DEPTH];
 bool oppPlanned = false;
 
 int racerIdx, oppRacerIdx;
+double HYST = 1500;
+bool USEOPP = false;
 double P[8] = {10, 3, 1.0, 2, 0.3, 0.05, 1, 0};
 State cur;
 int turnNo = 0;
@@ -238,7 +250,8 @@ double simulate(const Sol &sol, bool mine) {
         for (int k = 0; k < 2; k++) {
             int idx = mine ? 2 + k : k;
             double r; int t;
-            if (mine && oppPlanned && (P[7] <= 0 || k == oppRacerIdx)) { r = oppRot[k][d]; t = oppThr[k][d]; }
+            if (!mine && myPlanned) { r = myRot[k][d]; t = myThr[k][d]; }
+            else if (mine && oppPlanned && (P[7] <= 0 || k == oppRacerIdx)) { r = oppRot[k][d]; t = oppThr[k][d]; }
             else if (P[6] > 0 && mine && k != oppRacerIdx) hunterMove(s, idx, s.p[racerIdx], r, t);
             else heurMove(s.p[idx], r, t);
             applyMove(s.p[idx], r, t, s.boost[mine ? 1 : 0]);
@@ -347,6 +360,8 @@ Sol search(bool mine, Sol *prev, double timeLimitMs, steady_clock::time_point st
 int main() {
     double timeScale = getenv("CG_TS") ? atof(getenv("CG_TS")) : 1.0;
     if (getenv("CG_P")) { stringstream ss(getenv("CG_P")); string tok; int i = 0; while (getline(ss, tok, ',') && i < 8) { if (!tok.empty()) P[i] = atof(tok.c_str()); i++; } }
+    if (getenv("CG_HYST")) HYST = atof(getenv("CG_HYST"));
+    if (getenv("CG_NOSHM")) SHIELDMODEL = false;
     if (getenv("CG_MAXT")) MAXT = atoi(getenv("CG_MAXT"));
     cin >> laps >> ncpN;
     for (int i = 0; i < ncpN; i++) cin >> cpx[i] >> cpy[i];
@@ -382,14 +397,27 @@ int main() {
         }
         // opponent boost detection: crude (speed jump)
         cur.boost[0] = myBoost; cur.boost[1] = oppBoost;
-        racerIdx = progress(cur.p[0]) >= progress(cur.p[1]) ? 0 : 1;
-        oppRacerIdx = progress(cur.p[2]) >= progress(cur.p[3]) ? 0 : 1;
+        {
+            // role hysteresis: keep the current racer unless the other pod is clearly ahead
+            static int prevR = -1, prevO = -1;
+            double H = P[5] >= 0 ? HYST : 0;
+            if (prevR < 0) racerIdx = progress(cur.p[0]) >= progress(cur.p[1]) ? 0 : 1;
+            else racerIdx = progress(cur.p[1 - prevR]) > progress(cur.p[prevR]) + H ? 1 - prevR : prevR;
+            if (prevO < 0) oppRacerIdx = progress(cur.p[2]) >= progress(cur.p[3]) ? 0 : 1;
+            else oppRacerIdx = progress(cur.p[2 + 1 - prevO]) > progress(cur.p[2 + prevO]) + H ? 1 - prevO : prevO;
+            prevR = racerIdx; prevO = oppRacerIdx;
+        }
 
-        double total = (turnNo == 0 ? 600 : 48) * timeScale;
+        double total = (turnNo == 0 ? 600 : 42) * timeScale;
         int it1 = 0, it2 = 0;
-        bool useOpp = getenv("CG_OPP") != nullptr || P[7] > 0;
+        bool useOpp = USEOPP || getenv("CG_OPP") != nullptr || P[7] > 0;
         oppPlanned = false;
         if (useOpp) {
+            if (haveBest) {
+                Sol tmp = best; shiftSol(tmp);
+                for (int k = 0; k < 2; k++) for (int d = 0; d < DEPTH; d++) { myRot[k][d] = tmp.rot[k][d]; myThr[k][d] = tmp.thr[k][d]; }
+                myPlanned = getenv("CG_NOMYPLAN") == nullptr;
+            }
             if (haveOpp) shiftSol(oppBest);
             oppBest = search(false, haveOpp ? &oppBest : nullptr, total * (P[7] > 0 ? P[7] : 0.3), start, it1);
             haveOpp = true;
