@@ -209,7 +209,7 @@ double orRot[DEPTH]; int orThr[DEPTH]; bool orPlanned = false;
 int racerIdx, oppRacerIdx;
 double HYST = 1500;
 bool USEOPP = false;
-double P[8] = {10, 3, 1.0, 2, 0.3, 0.05, 1, 0};
+double P[8] = {10, 3, 1.0, 2, 3, 0.05, 1, 0};
 State cur;
 int turnNo = 0;
 
