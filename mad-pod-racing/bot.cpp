@@ -15,6 +15,7 @@ bool HSEED = true, MSEED = false;
 double ROBUST = 0.3, HOFF = 0;
 bool DRIFT3 = false;
 bool CONT = true; double FINB = 100000;
+bool URGSUM = true;
 bool ORACE = true;
 int OR_IT = 200;
 double OR_ANG = 50;
@@ -281,7 +282,7 @@ double evaluate(const State &s, bool mine) {
             else {
                 double d0 = dist(me[0]->x, me[0]->y, cpx[me[0]->ncp], cpy[me[0]->ncp]);
                 double d1 = dist(me[1]->x, me[1]->y, cpx[me[1]->ncp], cpy[me[1]->ncp]);
-                score -= min(d0, d1) * P[0] * URGW * frac;
+                score -= (URGSUM ? d0 + d1 : min(d0, d1)) * P[0] * URGW * frac;
             }
         }
     }
@@ -478,6 +479,7 @@ int main() {
     if (getenv("CG_P")) { stringstream ss(getenv("CG_P")); string tok; int i = 0; while (getline(ss, tok, ',') && i < 8) { if (!tok.empty()) P[i] = atof(tok.c_str()); i++; } }
     if (getenv("CG_URGW")) URGW = atof(getenv("CG_URGW"));
     if (getenv("CG_NOCONT")) CONT = false;
+    if (getenv("CG_URGMIN")) URGSUM = false;
     if (getenv("CG_FINB")) FINB = atof(getenv("CG_FINB"));
     if (getenv("CG_URG")) URG = atof(getenv("CG_URG"));
     if (getenv("CG_HYST")) HYST = atof(getenv("CG_HYST"));
