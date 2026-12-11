@@ -11,7 +11,8 @@ int MAXT = 200;
 bool SHIELDMODEL = true;
 int GA_POP = 16;
 double INTER = 1;
-bool HSEED = true;
+bool HSEED = true, MSEED = false;
+double ROBUST = 0, HOFF = 0;
 bool FULLDBG = false;
 double HR_LEAD = 3, HR_ANG = 90;
 double HMT = 1.0, HM_SW = 1500, HM_PARK = 0, HM_LEAD = 4;  // thrust factor of the predicted opponent blocker  // max thrust (200 in Legend, 100 below)
@@ -230,6 +231,10 @@ double evaluate(const State &s, bool mine) {
         double dH = dist(hunter.x, hunter.y, cpx[c], cpy[c]);
         if (dH > dO + 600) c = (c + 1) % ncpN;  // can't make it in time: go to the next one
         double gx = cpx[c], gy = cpy[c];
+        if (HOFF > 0 && c == orac.ncp && dO > 1) {
+            double off = min(dO * 0.5, HOFF);
+            gx += (orac.x - cpx[c]) / dO * off; gy += (orac.y - cpy[c]) / dO * off;
+        }
         double dh = dist(hunter.x, hunter.y, gx, gy);
         score -= dh * P[2];
         // face opponent racer
@@ -250,7 +255,16 @@ double evaluate(const State &s, bool mine) {
 }
 
 // simulate solution for team (mine=true: my pods controlled by sol, opp by plan/heuristic)
+double simulate1(const Sol &sol, bool mine);
 double simulate(const Sol &sol, bool mine) {
+    if (!(ROBUST > 0 && mine)) return simulate1(sol, mine);
+    double a = simulate1(sol, mine);
+    double save = P[6]; P[6] = 0;
+    double b = simulate1(sol, mine);
+    P[6] = save;
+    return a * (1 - ROBUST) + b * ROBUST;
+}
+double simulate1(const Sol &sol, bool mine) {
     State s = cur;
     double acc = 0;
     for (int d = 0; d < DEPTH; d++) {
@@ -339,6 +353,12 @@ Sol search(bool mine, Sol *prev, double timeLimitMs, steady_clock::time_point st
     int n = 0;
     if (prev) { pop[n] = *prev; n++; }
     pop[n++] = heuristicSol(mine);
+    if (MSEED && mine) {
+        double save = HR_LEAD;
+        HR_LEAD = 1.5; pop[n++] = heuristicSol(mine);
+        HR_LEAD = 5; pop[n++] = heuristicSol(mine);
+        HR_LEAD = save;
+    }
     while (n < POP) {
         Sol s = pop[rng() % max(1, n)];
         for (int m = 0; m < 3; m++) mutate(s, 1.0);
@@ -379,6 +399,9 @@ int main() {
     if (getenv("CG_HMSW")) HM_SW = atof(getenv("CG_HMSW"));
     if (getenv("CG_HMPARK")) HM_PARK = atof(getenv("CG_HMPARK"));
     if (getenv("CG_HMLEAD")) HM_LEAD = atof(getenv("CG_HMLEAD"));
+    if (getenv("CG_HOFF")) HOFF = atof(getenv("CG_HOFF"));
+    if (getenv("CG_ROBUST")) ROBUST = atof(getenv("CG_ROBUST"));
+    if (getenv("CG_MSEED")) MSEED = true;
     if (getenv("CG_NOHSEED")) HSEED = false;
     if (getenv("CG_INTER")) INTER = atof(getenv("CG_INTER"));
     if (getenv("CG_POP")) GA_POP = atoi(getenv("CG_POP"));
