@@ -8,7 +8,8 @@ static const double PI = 3.14159265358979323846;
 static const int DEPTH = 8;
 static const int SHIELD = -1, BOOSTV = -2;
 int MAXT = 200;
-bool SHIELDMODEL = true;  // max thrust (200 in Legend, 100 below)
+bool SHIELDMODEL = true;
+double HMT = 1.0, HM_SW = 1500, HM_PARK = 0, HM_LEAD = 4;  // thrust factor of the predicted opponent blocker  // max thrust (200 in Legend, 100 below)
 
 struct Pod {
     double x, y, vx, vy, ang;  // ang in degrees
@@ -74,9 +75,10 @@ static inline void applyMove(Pod &p, double rot, int thr, int &boost) {
     if (p.shieldCd > 0) { p.shieldCd--; return; }
     double t = thr;
     if (thr == BOOSTV) { if (boost > 0) { boost--; t = 650; } else t = MAXT; }
-    double r = p.ang * PI / 180;
-    p.vx += cos(r) * t;
-    p.vy += sin(r) * t;
+    double r = p.ang * (PI / 180), sn, cs;
+    sincos(r, &sn, &cs);
+    p.vx += cs * t;
+    p.vy += sn * t;
 }
 
 // move all 4 pods one full turn with collisions; returns nothing
@@ -149,13 +151,16 @@ static inline void hunterMove(const State &s, int idx, const Pod &tgt, double &r
     int c = tgt.ncp;
     double tx, ty;
     double dT = dist(tgt.x, tgt.y, cpx[c], cpy[c]), dH = dist(p.x, p.y, cpx[c], cpy[c]);
-    if (dH < dT && dist(p.x, p.y, tgt.x, tgt.y) > 1500) { tx = cpx[c]; ty = cpy[c]; }
-    else { tx = tgt.x + tgt.vx * 2; ty = tgt.y + tgt.vy * 2; }
+    if (dH < dT && dist(p.x, p.y, tgt.x, tgt.y) > HM_SW) {
+        tx = cpx[c]; ty = cpy[c];
+        if (HM_PARK > 0 && dT > 1) { tx += (tgt.x - cpx[c]) / dT * HM_PARK; ty += (tgt.y - cpy[c]) / dT * HM_PARK; }
+    }
+    else { tx = tgt.x + tgt.vx * HM_LEAD; ty = tgt.y + tgt.vy * HM_LEAD; }
     tx -= 2 * p.vx; ty -= 2 * p.vy;
     double want = atan2(ty - p.y, tx - p.x) * 180 / PI;
     double da = normAng(want - p.ang);
     rot = max(-18.0, min(18.0, da));
-    thr = fabs(da) > 90 ? MAXT / 5 : MAXT;
+    thr = fabs(da) > 90 ? MAXT / 5 : (int)(MAXT * HMT);
     // predicted ram: shield when about to hit the target
     if (SHIELDMODEL) {
         double nx = p.x + p.vx - tgt.x - tgt.vx, ny = p.y + p.vy - tgt.y - tgt.vy;
@@ -257,7 +262,7 @@ double simulate(const Sol &sol, bool mine) {
             applyMove(s.p[idx], r, t, s.boost[mine ? 1 : 0]);
         }
         movePods(s);
-        if (progress(s.p[0]) >= 1e7 || progress(s.p[1]) >= 1e7 || progress(s.p[2]) >= 1e7 || progress(s.p[3]) >= 1e7) break;
+        if (s.p[0].passed >= totalCps || s.p[1].passed >= totalCps || s.p[2].passed >= totalCps || s.p[3].passed >= totalCps) break;
     }
     return evaluate(s, mine);
 }
@@ -361,6 +366,10 @@ int main() {
     double timeScale = getenv("CG_TS") ? atof(getenv("CG_TS")) : 1.0;
     if (getenv("CG_P")) { stringstream ss(getenv("CG_P")); string tok; int i = 0; while (getline(ss, tok, ',') && i < 8) { if (!tok.empty()) P[i] = atof(tok.c_str()); i++; } }
     if (getenv("CG_HYST")) HYST = atof(getenv("CG_HYST"));
+    if (getenv("CG_HMSW")) HM_SW = atof(getenv("CG_HMSW"));
+    if (getenv("CG_HMPARK")) HM_PARK = atof(getenv("CG_HMPARK"));
+    if (getenv("CG_HMLEAD")) HM_LEAD = atof(getenv("CG_HMLEAD"));
+    if (getenv("CG_HMT")) HMT = atof(getenv("CG_HMT"));
     if (getenv("CG_NOSHM")) SHIELDMODEL = false;
     if (getenv("CG_MAXT")) MAXT = atoi(getenv("CG_MAXT"));
     cin >> laps >> ncpN;
