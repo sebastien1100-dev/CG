@@ -15,7 +15,7 @@ bool HSEED = true, MSEED = false;
 double ROBUST = 0.3, HOFF = 0;
 bool DRIFT3 = false;
 bool CONT = true; double FINB = 100000;
-bool URGSUM = true;
+bool URGSUM = false;
 bool ORACE = true;
 int OR_IT = 200;
 double OR_ANG = 50;
