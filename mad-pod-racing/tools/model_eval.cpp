@@ -88,6 +88,8 @@ static void oppMove(const State &s, int idx, int k, int lastTx, int lastTy, int 
 
 int main(int argc, char **argv) {
     if (getenv("CG_HRLEAD")) HR_LEAD = atof(getenv("CG_HRLEAD"));
+    if (getenv("CG_HRPRE")) HR_PRE = atof(getenv("CG_HRPRE"));
+    if (getenv("CG_HRCOS")) HR_COS = true;
     if (getenv("CG_HRANG")) HR_ANG = atof(getenv("CG_HRANG"));
     if (getenv("CG_HMLEAD")) HM_LEAD = atof(getenv("CG_HMLEAD"));
     if (getenv("CG_HMSW")) HM_SW = atof(getenv("CG_HMSW"));

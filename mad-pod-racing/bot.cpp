@@ -15,8 +15,9 @@ bool HSEED = true, MSEED = false;
 double ROBUST = 0.3, HOFF = 0;
 bool DRIFT3 = false;
 bool FULLDBG = false;
-double HR_LEAD = 3, HR_ANG = 90;
-double HMT = 1.0, HM_SW = 1500, HM_PARK = 0, HM_LEAD = 4;  // thrust factor of the predicted opponent blocker  // max thrust (200 in Legend, 100 below)
+double HR_LEAD = 5, HR_ANG = 60, HR_PRE = 3;
+bool HR_COS = false;
+double HMT = 0.7, HM_SW = 3000, HM_PARK = 0, HM_LEAD = 4;  // thrust factor of the predicted opponent blocker  // max thrust (200 in Legend, 100 below)
 
 struct Pod {
     double x, y, vx, vy, ang;  // ang in degrees
@@ -145,11 +146,20 @@ static inline double normAng(double a) { while (a > 180) a -= 360; while (a < -1
 static inline void heurMove(const Pod &p, double &rot, int &thr) {
     int c = p.ncp;
     double tx = cpx[c] - HR_LEAD * p.vx, ty = cpy[c] - HR_LEAD * p.vy;
+    if (HR_PRE > 0) {
+        // early turn: when the pod will drift into the checkpoint, aim at the next one
+        double fx = p.x + p.vx * HR_PRE, fy = p.y + p.vy * HR_PRE;
+        if ((fx - cpx[c]) * (fx - cpx[c]) + (fy - cpy[c]) * (fy - cpy[c]) < 550.0 * 550.0) {
+            int c2 = (c + 1) % ncpN;
+            tx = cpx[c2] - HR_LEAD * p.vx; ty = cpy[c2] - HR_LEAD * p.vy;
+        }
+    }
     double want = atan2(ty - p.y, tx - p.x) * 180 / PI;
     double da = normAng(want - p.ang);
     rot = max(-18.0, min(18.0, da));
     double rest = fabs(da) - fabs(rot);
-    thr = rest > HR_ANG ? 0 : MAXT;
+    if (HR_COS) thr = rest > HR_ANG ? 0 : (int)(MAXT * max(0.0, cos(rest * PI / 180 * 90 / HR_ANG)));
+    else thr = rest > HR_ANG ? 0 : MAXT;
 }
 
 // heuristic hunter (opponent blocker model): go to the target racer's next checkpoint, or ram it
