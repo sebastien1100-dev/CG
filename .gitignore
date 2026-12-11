@@ -7,3 +7,4 @@ bot
 bot_*
 !bot_*.cpp
 !bot_*.py
+__pycache__/
