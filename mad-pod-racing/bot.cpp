@@ -14,6 +14,9 @@ double INTER = 1;
 bool HSEED = true, MSEED = false;
 double ROBUST = 0.3, HOFF = 0;
 bool DRIFT3 = false;
+bool ORACE = true;
+int OR_IT = 200;
+double OR_ANG = 50;
 bool FULLDBG = false;
 double HR_LEAD = 5, HR_ANG = 60, HR_PRE = 3;
 bool HR_COS = false;
@@ -23,6 +26,7 @@ struct Pod {
     double x, y, vx, vy, ang;  // ang in degrees
     int ncp, passed, shieldCd, timeout;
     bool shieldOn;
+    bool hit = false;  // collided during the current simulation
 };
 
 int laps, ncpN, totalCps;
@@ -122,6 +126,7 @@ static void movePods(State &s) {
             lastA = -1; lastB = -1;
         } else {
             bounce(s.p[ba], s.p[bb]);
+            s.p[ba].hit = s.p[bb].hit = true;
             lastA = ba; lastB = bb;
         }
     }
@@ -199,6 +204,7 @@ bool myPlanned = false;
 double oppRot[2][DEPTH];
 int oppThr[2][DEPTH];
 bool oppPlanned = false;
+double orRot[DEPTH]; int orThr[DEPTH]; bool orPlanned = false;
 
 int racerIdx, oppRacerIdx;
 double HYST = 1500;
@@ -280,6 +286,7 @@ double simulate(const Sol &sol, bool mine) {
 }
 double simulate1(const Sol &sol, bool mine) {
     State s = cur;
+    for (int k = 0; k < 4; k++) s.p[k].hit = false;
     double acc = 0;
     for (int d = 0; d < DEPTH; d++) {
         for (int k = 0; k < 2; k++) {
@@ -291,6 +298,7 @@ double simulate1(const Sol &sol, bool mine) {
             double r; int t;
             if (!mine && myPlanned) { r = myRot[k][d]; t = myThr[k][d]; }
             else if (mine && oppPlanned && (P[7] <= 0 || k == oppRacerIdx)) { r = oppRot[k][d]; t = oppThr[k][d]; }
+            else if (mine && orPlanned && k == oppRacerIdx && !s.p[idx].hit) { r = orRot[d]; t = orThr[d]; }
             else if (P[6] > 0 && mine && k != oppRacerIdx) hunterMove(s, idx, s.p[racerIdx], r, t);
             else if (P[6] < 0 && mine && k != oppRacerIdx) { r = 0; t = 0; }
             else heurMove(s.p[idx], r, t);
@@ -301,6 +309,47 @@ double simulate1(const Sol &sol, bool mine) {
         if (s.p[0].passed >= totalCps || s.p[1].passed >= totalCps || s.p[2].passed >= totalCps || s.p[3].passed >= totalCps) break;
     }
     return evaluate(s, mine) + acc;
+}
+
+// ---- opponent racer prediction: small pure-race search (calibrated on real games)
+static double orEval(const double *rot, const int *thr, int ridx) {
+    State s = cur;
+    for (int k = 0; k < 4; k++) s.p[k].hit = false;
+    for (int d = 0; d < DEPTH; d++) {
+        for (int k = 0; k < 2; k++) {
+            double r; int t;
+            if (myPlanned) { r = myRot[k][d]; t = myThr[k][d]; } else heurMove(s.p[k], r, t);
+            applyMove(s.p[k], r, t, s.boost[0]);
+        }
+        applyMove(s.p[ridx], rot[d], thr[d], s.boost[1]);
+        double hr; int ht; hunterMove(s, 5 - ridx, s.p[racerIdx], hr, ht);
+        applyMove(s.p[5 - ridx], hr, ht, s.boost[1]);
+        movePods(s);
+    }
+    const Pod &p = s.p[ridx];
+    double want = atan2(cpy[p.ncp] - p.y, cpx[p.ncp] - p.x) * 180 / PI;
+    return progress(p) - fabs(normAng(want - p.ang)) * OR_ANG;
+}
+static void planOppRacer() {
+    int ridx = 2 + oppRacerIdx;
+    double rot[DEPTH], brot[DEPTH]; int thr[DEPTH], bthr[DEPTH];
+    State w = cur;
+    for (int d = 0; d < DEPTH; d++) {
+        double r; int t; heurMove(w.p[ridx], r, t); brot[d] = r; bthr[d] = t;
+        for (int k = 0; k < 4; k++) { double rr; int tt; if (k == ridx) { rr = r; tt = t; } else heurMove(w.p[k], rr, tt); applyMove(w.p[k], rr, tt, w.boost[k / 2]); }
+        movePods(w);
+    }
+    double best = orEval(brot, bthr, ridx);
+    for (int it = 0; it < OR_IT; it++) {
+        memcpy(rot, brot, sizeof rot); memcpy(thr, bthr, sizeof thr);
+        int d = rng() % DEPTH;
+        if (rng() & 1) rot[d] = max(-18.0, min(18.0, rot[d] + (rnd01() * 2 - 1) * 18));
+        else thr[d] = rnd01() < 0.3 ? MAXT : (int)(rnd01() * (MAXT + 1));
+        double v = orEval(rot, thr, ridx);
+        if (v > best) { best = v; memcpy(brot, rot, sizeof rot); memcpy(bthr, thr, sizeof thr); }
+    }
+    memcpy(orRot, brot, sizeof orRot); memcpy(orThr, bthr, sizeof orThr);
+    orPlanned = true;
 }
 
 static inline void randomGene(Sol &s, int k, int d, double amp, bool allowSpecial) {
@@ -415,6 +464,8 @@ int main() {
     if (getenv("CG_HMPARK")) HM_PARK = atof(getenv("CG_HMPARK"));
     if (getenv("CG_HMLEAD")) HM_LEAD = atof(getenv("CG_HMLEAD"));
     if (getenv("CG_HOFF")) HOFF = atof(getenv("CG_HOFF"));
+    if (getenv("CG_NOORACE")) ORACE = false;
+    if (getenv("CG_ORIT")) OR_IT = atoi(getenv("CG_ORIT"));
     if (getenv("CG_NODRIFT")) DRIFT3 = false;
     if (getenv("CG_ROBUST")) ROBUST = atof(getenv("CG_ROBUST"));
     if (getenv("CG_MSEED")) MSEED = true;
@@ -486,6 +537,16 @@ int main() {
             haveOpp = true;
             for (int k = 0; k < 2; k++) for (int d = 0; d < DEPTH; d++) { oppRot[k][d] = oppBest.rot[k][d]; oppThr[k][d] = oppBest.thr[k][d]; }
             oppPlanned = true;
+        }
+        orPlanned = false;
+        if (ORACE) {
+            if (haveBest && !myPlanned) {
+                Sol tmp = best; shiftSol(tmp);
+                for (int k = 0; k < 2; k++) for (int d = 0; d < DEPTH; d++) { myRot[k][d] = tmp.rot[k][d]; myThr[k][d] = tmp.thr[k][d]; }
+                myPlanned = true;
+            }
+            planOppRacer();
+            myPlanned = false;  // only used inside the opponent-racer planning
         }
         // 2) my search
         if (haveBest) shiftSol(best);

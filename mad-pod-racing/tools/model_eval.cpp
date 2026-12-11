@@ -82,7 +82,7 @@ static void oppMove(const State &s, int idx, int k, int lastTx, int lastTy, int 
         return;
     }
     if (MODEL >= 1 && k != oppRacerIdx) { hunterMove(s, idx, s.p[racerIdx], r, t); return; }
-    if (MODEL == 3) { r = curRacerPlan.rot[curPlanDepth]; t = curRacerPlan.thr[curPlanDepth]; return; }
+    if (MODEL == 3 || (MODEL == 4 && !p.hit)) { r = curRacerPlan.rot[curPlanDepth]; t = curRacerPlan.thr[curPlanDepth]; return; }
     heurMove(p, r, t);
 }
 
@@ -151,7 +151,8 @@ int main(int argc, char **argv) {
                     int H = HS[hi];
                     if (i + H >= g.turns.size() || g.turns[i + H].t != T0.t + H) continue;
                     State w = s;
-                    if (MODEL == 3 && hi == 0) { CG_GAME = &g; CG_I = i; curRacerPlan = gaRacer(s, 2 + oppRacerIdx); }
+                    for (int k = 0; k < 4; k++) w.p[k].hit = false;
+                    if ((MODEL == 3 || MODEL == 4) && hi == 0) { CG_GAME = &g; CG_I = i; curRacerPlan = gaRacer(s, 2 + oppRacerIdx); }
                     for (int d = 0; d < H; d++) {
                         curPlanDepth = d;
                         const Turn &Td = g.turns[i + d];
