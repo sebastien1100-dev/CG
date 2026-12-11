@@ -208,6 +208,7 @@ double orRot[DEPTH]; int orThr[DEPTH]; bool orPlanned = false;
 
 int racerIdx, oppRacerIdx;
 double HYST = 1500;
+double URG = 45;
 bool USEOPP = false;
 double P[8] = {10, 3, 1.0, 2, 3, 0.05, 1, 0};
 State cur;
@@ -264,9 +265,22 @@ double evaluate(const State &s, bool mine) {
     // small bonus for hunter not falling hopelessly behind on progress (timeout safety)
     score += progress(hunter) * P[5];
     // timeout urgency: as the team's 100-turn checkpoint timer runs low, push whichever pod is closest to passing
-    {
+    if (URG <= 0) {
         int to = min(me[0]->timeout, me[1]->timeout);
         if (to < 40) score += max(progress(*me[0]), progress(*me[1])) * (40 - to) * 0.5;
+    } else {
+        // team timeout: any pod passing any checkpoint resets it, so push whichever pod is closest
+        int to0 = min(cur.p[a0].timeout, cur.p[a0 + 1].timeout);
+        if (to0 < URG) {
+            double frac = (URG - to0) / URG;
+            int gain = me[0]->passed + me[1]->passed - cur.p[a0].passed - cur.p[a0 + 1].passed;
+            if (gain > 0) score += 2e6 * frac;
+            else {
+                double d0 = dist(me[0]->x, me[0]->y, cpx[me[0]->ncp], cpy[me[0]->ncp]);
+                double d1 = dist(me[1]->x, me[1]->y, cpx[me[1]->ncp], cpy[me[1]->ncp]);
+                score -= min(d0, d1) * P[0] * 3 * frac;
+            }
+        }
     }
     return score;
 }
@@ -459,6 +473,7 @@ Sol search(bool mine, Sol *prev, double timeLimitMs, steady_clock::time_point st
 int main() {
     double timeScale = getenv("CG_TS") ? atof(getenv("CG_TS")) : 1.0;
     if (getenv("CG_P")) { stringstream ss(getenv("CG_P")); string tok; int i = 0; while (getline(ss, tok, ',') && i < 8) { if (!tok.empty()) P[i] = atof(tok.c_str()); i++; } }
+    if (getenv("CG_URG")) URG = atof(getenv("CG_URG"));
     if (getenv("CG_HYST")) HYST = atof(getenv("CG_HYST"));
     if (getenv("CG_HMSW")) HM_SW = atof(getenv("CG_HMSW"));
     if (getenv("CG_HMPARK")) HM_PARK = atof(getenv("CG_HMPARK"));

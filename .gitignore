@@ -8,3 +8,4 @@ bot_*
 !bot_*.cpp
 !bot_*.py
 __pycache__/
+mad-pod-racing/bot_*bin
