@@ -169,7 +169,7 @@ int oppThr[2][DEPTH];
 bool oppPlanned = false;
 
 int racerIdx, oppRacerIdx;
-double P[8] = {10, 3, 1.0, 2, 0.3, 0.05, 0, 0};
+double P[8] = {10, 3, 1.0, 2, 0.3, 0.05, 1, 0};
 State cur;
 int turnNo = 0;
 
@@ -219,6 +219,11 @@ double evaluate(const State &s, bool mine) {
     }
     // small bonus for hunter not falling hopelessly behind on progress (timeout safety)
     score += progress(hunter) * P[5];
+    // timeout urgency: as the team's 100-turn checkpoint timer runs low, push whichever pod is closest to passing
+    {
+        int to = min(me[0]->timeout, me[1]->timeout);
+        if (to < 40) score += max(progress(*me[0]), progress(*me[1])) * (40 - to) * 0.5;
+    }
     return score;
 }
 
