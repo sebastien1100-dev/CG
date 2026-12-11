@@ -10,6 +10,8 @@ static const int SHIELD = -1, BOOSTV = -2;
 int MAXT = 200;
 bool SHIELDMODEL = true;
 int GA_POP = 16;
+double INTER = 1;
+bool HSEED = true;
 bool FULLDBG = false;
 double HR_LEAD = 3, HR_ANG = 90;
 double HMT = 1.0, HM_SW = 1500, HM_PARK = 0, HM_LEAD = 4;  // thrust factor of the predicted opponent blocker  // max thrust (200 in Legend, 100 below)
@@ -250,6 +252,7 @@ double evaluate(const State &s, bool mine) {
 // simulate solution for team (mine=true: my pods controlled by sol, opp by plan/heuristic)
 double simulate(const Sol &sol, bool mine) {
     State s = cur;
+    double acc = 0;
     for (int d = 0; d < DEPTH; d++) {
         for (int k = 0; k < 2; k++) {
             int idx = mine ? k : 2 + k;
@@ -265,9 +268,10 @@ double simulate(const Sol &sol, bool mine) {
             applyMove(s.p[idx], r, t, s.boost[mine ? 1 : 0]);
         }
         movePods(s);
+        if (INTER > 0 && mine) acc += INTER * (progress(s.p[racerIdx]) - progress(s.p[2 + oppRacerIdx]));
         if (s.p[0].passed >= totalCps || s.p[1].passed >= totalCps || s.p[2].passed >= totalCps || s.p[3].passed >= totalCps) break;
     }
-    return evaluate(s, mine);
+    return evaluate(s, mine) + acc;
 }
 
 static inline void randomGene(Sol &s, int k, int d, double amp, bool allowSpecial) {
@@ -314,11 +318,14 @@ static Sol heuristicSol(bool mine) {
         for (int k = 0; k < 2; k++) {
             int idx = mine ? k : 2 + k;
             double r; int t;
-            heurMove(s.p[idx], r, t);
+            if (HSEED && mine && k != racerIdx) hunterMove(s, idx, s.p[2 + oppRacerIdx], r, t);
+            else heurMove(s.p[idx], r, t);
             so.rot[k][d] = r; so.thr[k][d] = t;
         }
         for (int k = 0; k < 4; k++) {
-            double r; int t; heurMove(s.p[k], r, t);
+            double r; int t;
+            if (mine && k < 2) { r = so.rot[k][d]; t = so.thr[k][d]; }
+            else heurMove(s.p[k], r, t);
             applyMove(s.p[k], r, t, s.boost[k / 2]);
         }
         movePods(s);
@@ -372,6 +379,8 @@ int main() {
     if (getenv("CG_HMSW")) HM_SW = atof(getenv("CG_HMSW"));
     if (getenv("CG_HMPARK")) HM_PARK = atof(getenv("CG_HMPARK"));
     if (getenv("CG_HMLEAD")) HM_LEAD = atof(getenv("CG_HMLEAD"));
+    if (getenv("CG_NOHSEED")) HSEED = false;
+    if (getenv("CG_INTER")) INTER = atof(getenv("CG_INTER"));
     if (getenv("CG_POP")) GA_POP = atoi(getenv("CG_POP"));
     if (getenv("CG_HRLEAD")) HR_LEAD = atof(getenv("CG_HRLEAD"));
     if (getenv("CG_HRANG")) HR_ANG = atof(getenv("CG_HRANG"));
