@@ -212,7 +212,7 @@ bool myPlanned = false;
 double oppRot[2][DEPTH];
 int oppThr[2][DEPTH];
 const int MAXSTY = 3;
-bool BSEED = true, SSEED = true;
+bool BSEED = false, SSEED = false;
 int EXT = 0; double EXTW = 5;
 int NSTY = 1, curStyle = 0, oppStyle = 0; double OSFS = 0.15;
 double oppRotS[MAXSTY][2][DEPTH]; int oppThrS[MAXSTY][2][DEPTH];
