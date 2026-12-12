@@ -5,7 +5,7 @@ using namespace std;
 using namespace std::chrono;
 
 static bool WINM[512];
-int ROLL = 1, ROLLP = 100; double UCTC = 0.4, TSC = 1;
+int ROLL = 1, ROLLP = 100; double UCTC = 1.2, TSC = 1;
 static inline uint32_t rng() { static uint32_t s = 88172645u; s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
 
 struct St {
