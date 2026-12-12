@@ -211,6 +211,9 @@ bool myPlanned = false;
 // predicted opponent plan (from opponent search), indexed by turn
 double oppRot[2][DEPTH];
 int oppThr[2][DEPTH];
+const int MAXSTY = 3;
+int NSTY = 3, curStyle = 0, oppStyle = 0; double OSFS = 0.15;
+double oppRotS[MAXSTY][2][DEPTH]; int oppThrS[MAXSTY][2][DEPTH];
 bool oppPlanned = false;
 double orRot[DEPTH]; int orThr[DEPTH]; bool orPlanned = false;
 
@@ -252,6 +255,21 @@ double evaluate(const State &s, bool mine) {
         double want = atan2(cpy[racer.ncp] - racer.y, cpx[racer.ncp] - racer.x) * 180 / PI;
         score -= fabs(normAng(want - racer.ang)) * P[1];
     }
+    if (!mine && oppStyle == 1) {
+        // parker: sit ~1200 in front of our racer's next checkpoint, facing our racer
+        int c = orac.ncp;
+        double dO = dist(orac.x, orac.y, cpx[c], cpy[c]);
+        double gx = cpx[c], gy = cpy[c];
+        if (dO > 1) { gx += (orac.x - cpx[c]) / dO * min(1200.0, dO * 0.5); gy += (orac.y - cpy[c]) / dO * min(1200.0, dO * 0.5); }
+        score -= dist(hunter.x, hunter.y, gx, gy) * P[2] * 2;
+        double want = atan2(orac.y - hunter.y, orac.x - hunter.x) * 180 / PI;
+        score -= fabs(normAng(want - hunter.ang)) * P[3];
+    } else if (!mine && oppStyle == 2) {
+        // rammer: chase our racer
+        score -= dist(hunter.x, hunter.y, orac.x, orac.y) * (P[2] + P[4]);
+        double want = atan2(orac.y - hunter.y, orac.x - hunter.x) * 180 / PI;
+        score -= fabs(normAng(want - hunter.ang)) * P[3];
+    } else
     // hunter: get between opponent racer and its next checkpoint (one ahead if opp is close)
     {
         int c = orac.ncp;
@@ -317,7 +335,10 @@ double simulate(const Sol &sol, bool mine) {
         P[6] = 0; double b = simulate1(sol, mine);
         P[6] = save;
         oppPlanned = true;
-        double c = simulate1(sol, mine);
+        double c = 0;
+        for (int st = 0; st < NSTY; st++) { curStyle = st; c += simulate1(sol, mine); }
+        curStyle = 0;
+        c /= NSTY;
         return (1 - OSW) * (a * (1 - ROBUST) + b * ROBUST) + OSW * c;
     }
     if (ADAPT && mine) {
@@ -351,7 +372,7 @@ double simulate1(const Sol &sol, bool mine) {
             int idx = mine ? 2 + k : k;
             double r; int t;
             if (!mine && myPlanned) { r = myRot[k][d]; t = myThr[k][d]; }
-            else if (mine && oppPlanned && (P[7] <= 0 || k == oppRacerIdx)) { r = oppRot[k][d]; t = oppThr[k][d]; }
+            else if (mine && oppPlanned && (P[7] <= 0 || k == oppRacerIdx)) { if (curStyle) { r = oppRotS[curStyle][k][d]; t = oppThrS[curStyle][k][d]; } else { r = oppRot[k][d]; t = oppThr[k][d]; } }
             else if (mine && orPlanned && k == oppRacerIdx && !s.p[idx].hit) { r = orRot[d]; t = orThr[d]; }
             else if (P[6] > 0 && mine && k != oppRacerIdx) hunterMove(s, idx, s.p[racerIdx], r, t);
             else if (P[6] < 0 && mine && k != oppRacerIdx) { r = 0; t = 0; }
@@ -530,6 +551,8 @@ int main() {
     if (getenv("CG_ASW")) ASW = atof(getenv("CG_ASW"));
     if (getenv("CG_NOURGSEL")) URGSEL = false;
     if (getenv("CG_OSR2")) OSR2 = true;
+    if (getenv("CG_NSTY")) NSTY = atoi(getenv("CG_NSTY"));
+    if (getenv("CG_OSFS")) OSFS = atof(getenv("CG_OSFS"));
     if (getenv("CG_NOOS")) OSRCH = false;
     if (getenv("CG_OSW")) OSW = atof(getenv("CG_OSW"));
     if (getenv("CG_OSF")) OSF = atof(getenv("CG_OSF"));
@@ -650,9 +673,20 @@ int main() {
                 myPlanned = getenv("CG_NOMYPLAN") == nullptr;
             }
             if (haveOpp) shiftSol(oppBest);
-            oppBest = search(false, haveOpp ? &oppBest : nullptr, total * (P[7] > 0 ? P[7] : OSF), start, it1);
-            haveOpp = true;
+            oppStyle = 0;
+            double lim = total * (P[7] > 0 ? P[7] : (NSTY > 1 ? OSFS : OSF));
+            oppBest = search(false, haveOpp ? &oppBest : nullptr, lim, start, it1);
             for (int k = 0; k < 2; k++) for (int d = 0; d < DEPTH; d++) { oppRot[k][d] = oppBest.rot[k][d]; oppThr[k][d] = oppBest.thr[k][d]; }
+            static Sol oppBestS[MAXSTY];
+            for (int st = 1; st < NSTY; st++) {
+                oppStyle = st;
+                if (haveOpp) shiftSol(oppBestS[st]);
+                int itx = 0;
+                oppBestS[st] = search(false, haveOpp ? &oppBestS[st] : nullptr, lim * (st + 1), start, itx);
+                for (int k = 0; k < 2; k++) for (int d = 0; d < DEPTH; d++) { oppRotS[st][k][d] = oppBestS[st].rot[k][d]; oppThrS[st][k][d] = oppBestS[st].thr[k][d]; }
+            }
+            oppStyle = 0;
+            haveOpp = true;
             oppPlanned = true;
         }
         orPlanned = false;
