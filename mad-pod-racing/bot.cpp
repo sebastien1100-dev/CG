@@ -13,6 +13,10 @@ int GA_POP = 16;
 double INTER = 1;
 bool HSEED = true, MSEED = false;
 double ROBUST = 0.3, HOFF = 0;
+int STK = 0; double STKR = 1.0;
+double BMODEL = 0; int STKM = 0;
+bool ADAPT = true; double W3[3] = {0.7, 0.3, 0.0}; double errM[3] = {250, 300, 350}; double AFLOOR = 0.3, AEMA = 0.1, ATEMP = 40, ACLR = 1100;
+int ASK = 0; double ASW = 3; bool assistOn = false;
 bool DRIFT3 = false;
 bool CONT = true; double FINB = 100000;
 bool URGSUM = false;
@@ -257,6 +261,14 @@ double evaluate(const State &s, bool mine) {
             double off = min(dO * 0.5, HOFF);
             gx += (orac.x - cpx[c]) / dO * off; gy += (orac.y - cpy[c]) / dO * off;
         }
+        if (assistOn && mine) {
+            // our racer is stuck behind their blocker: go knock it away from our racer's checkpoint
+            const Pod &ob = *op[1 - oi];
+            score -= dist(hunter.x, hunter.y, ob.x, ob.y) * (P[2] + P[4]);
+            double want = atan2(ob.y - hunter.y, ob.x - hunter.x) * 180 / PI;
+            score -= fabs(normAng(want - hunter.ang)) * P[3];
+            score += min(4000.0, dist(ob.x, ob.y, cpx[racer.ncp], cpy[racer.ncp])) * ASW;
+        } else {
         double dh = dist(hunter.x, hunter.y, gx, gy);
         score -= dh * P[2];
         // face opponent racer
@@ -265,6 +277,7 @@ double evaluate(const State &s, bool mine) {
         // being close to opponent racer is good
         double dr = dist(hunter.x, hunter.y, orac.x, orac.y);
         score -= dr * P[4];
+        }
     }
     // small bonus for hunter not falling hopelessly behind on progress (timeout safety)
     score += progress(hunter) * P[5];
@@ -292,9 +305,17 @@ double evaluate(const State &s, bool mine) {
 // simulate solution for team (mine=true: my pods controlled by sol, opp by plan/heuristic)
 double simulate1(const Sol &sol, bool mine);
 double simulate(const Sol &sol, bool mine) {
+    if (ADAPT && mine) {
+        double save = P[6], v = 0;
+        P[6] = 1; v += W3[0] * simulate1(sol, mine);
+        if (W3[1] > 0.02) { P[6] = 0; v += W3[1] * simulate1(sol, mine); }
+        if (W3[2] > 0.02) { P[6] = -1; v += W3[2] * simulate1(sol, mine); }
+        P[6] = save;
+        return v;
+    }
     if (!(ROBUST > 0 && mine)) return simulate1(sol, mine);
     double a = simulate1(sol, mine);
-    double save = P[6]; P[6] = 0;
+    double save = P[6]; P[6] = BMODEL;
     double b = simulate1(sol, mine);
     if (!DRIFT3) { P[6] = save; return a * (1 - ROBUST) + b * ROBUST; }
     P[6] = -1;
@@ -490,6 +511,15 @@ int main() {
     if (getenv("CG_NOORACE")) ORACE = false;
     if (getenv("CG_ORIT")) OR_IT = atoi(getenv("CG_ORIT"));
     if (getenv("CG_NODRIFT")) DRIFT3 = false;
+    if (getenv("CG_ASK")) ASK = atoi(getenv("CG_ASK"));
+    if (getenv("CG_ASW")) ASW = atof(getenv("CG_ASW"));
+    if (getenv("CG_NOADAPT")) ADAPT = false;
+    if (getenv("CG_ATEMP")) ATEMP = atof(getenv("CG_ATEMP"));
+    if (getenv("CG_ACLR")) ACLR = atof(getenv("CG_ACLR"));
+    if (getenv("CG_AFLOOR")) AFLOOR = atof(getenv("CG_AFLOOR"));
+    if (getenv("CG_STKM")) STKM = atoi(getenv("CG_STKM"));
+    if (getenv("CG_STK")) STK = atoi(getenv("CG_STK"));
+    if (getenv("CG_STKR")) STKR = atof(getenv("CG_STKR"));
     if (getenv("CG_ROBUST")) ROBUST = atof(getenv("CG_ROBUST"));
     if (getenv("CG_MSEED")) MSEED = true;
     if (getenv("CG_NOHSEED")) HSEED = false;
@@ -507,10 +537,13 @@ int main() {
     int myBoost = 1, oppBoost = 1;
     int shieldCd[4] = {0, 0, 0, 0};
     int timeoutT[4] = {100, 100, 100, 100};
+    int sincePass[4] = {0, 0, 0, 0};
+    double ROB0 = ROBUST;
     Sol best, oppBest;
     bool haveBest = false, haveOpp = false;
     while (true) {
         auto start = steady_clock::now();
+        State prevCur = cur; int prevR0 = racerIdx, prevO0 = oppRacerIdx;
         for (int i = 0; i < 4; i++) {
             int x, y, vx, vy, ang, nc;
             if (!(cin >> x >> y >> vx >> vy >> ang >> nc)) return 0;
@@ -519,7 +552,8 @@ int main() {
                 double pvx = cur.p[i].vx, pvy = cur.p[i].vy;
                 if (hypot(vx - pvx * 1.0, vy - pvy * 1.0) > 500 && hypot(vx, vy) > hypot(pvx, pvy) + 300) oppBoost = 0;
             }
-            if (lastCp[i] >= 0 && nc != lastCp[i]) { passed[i]++; timeoutT[i] = timeoutT[i ^ 1] = 100; }
+            sincePass[i]++;
+            if (lastCp[i] >= 0 && nc != lastCp[i]) { passed[i]++; timeoutT[i] = timeoutT[i ^ 1] = 100; sincePass[i] = 0; }
             lastCp[i] = nc;
             Pod &p = cur.p[i];
             p.x = x; p.y = y; p.vx = vx; p.vy = vy; p.ang = ang; p.ncp = nc; p.passed = passed[i];
@@ -534,6 +568,32 @@ int main() {
         }
         // opponent boost detection: crude (speed jump)
         cur.boost[0] = myBoost; cur.boost[1] = oppBoost;
+        if (ADAPT && turnNo > 0) {
+            // online model selection for the opponent blocker: which model predicted its last move best?
+            int ob = 2 + (1 - prevO0);
+            const Pod &pb = prevCur.p[ob];
+            bool clear = true;
+            for (int k = 0; k < 4; k++) if (k != ob && dist(prevCur.p[k].x, prevCur.p[k].y, pb.x, pb.y) < ACLR) clear = false;
+            if (clear) {
+                for (int m = 0; m < 3; m++) {
+                    double r; int t;
+                    if (m == 0) hunterMove(prevCur, ob, prevCur.p[prevR0], r, t);
+                    else if (m == 1) heurMove(pb, r, t);
+                    else { r = 0; t = 0; }
+                    Pod q = pb; int bst = 0;
+                    applyMove(q, r, t, bst);
+                    q.x += q.vx; q.y += q.vy;
+                    double e = dist(q.x, q.y, cur.p[ob].x, cur.p[ob].y);
+                    errM[m] = (1 - AEMA) * errM[m] + AEMA * e;
+                }
+                double w[3], sw = 0, prior[3] = {0.7, 0.3, 0.1};
+                double emin = min(errM[0], min(errM[1], errM[2]));
+                for (int m = 0; m < 3; m++) { w[m] = prior[m] * exp(-(errM[m] - emin) / ATEMP); sw += w[m]; }
+                for (int m = 0; m < 3; m++) w[m] /= sw;
+                if (w[0] < AFLOOR) { double rest = w[1] + w[2]; w[1] *= (1 - AFLOOR) / rest; w[2] *= (1 - AFLOOR) / rest; w[0] = AFLOOR; }
+                for (int m = 0; m < 3; m++) W3[m] = w[m];
+            }
+        }
         {
             // role hysteresis: keep the current racer unless the other pod is clearly ahead
             static int prevR = -1, prevO = -1;
@@ -543,6 +603,15 @@ int main() {
             if (prevO < 0) oppRacerIdx = progress(cur.p[2]) >= progress(cur.p[3]) ? 0 : 1;
             else oppRacerIdx = progress(cur.p[2 + 1 - prevO]) > progress(cur.p[2 + prevO]) + H ? 1 - prevO : prevO;
             prevR = racerIdx; prevO = oppRacerIdx;
+            static int racerSince = 0, lastRacer = -1, lastRacerPassed = -1;
+            if (racerIdx != lastRacer || cur.p[racerIdx].passed != lastRacerPassed) racerSince = 0; else racerSince++;
+            lastRacer = racerIdx; lastRacerPassed = cur.p[racerIdx].passed;
+            ROBUST = (STK > 0 && racerSince > STK) ? STKR : ROB0;
+            BMODEL = (STK > 0 && racerSince > STK && STKM) ? -1 : 0;
+            {
+                const Pod &r = cur.p[racerIdx], &ob = cur.p[2 + 1 - oppRacerIdx];
+                assistOn = ASK > 0 && racerSince > ASK && dist(r.x, r.y, ob.x, ob.y) < 3000;
+            }
         }
 
         double total = (turnNo == 0 ? 600 : 42) * timeScale;
@@ -617,6 +686,7 @@ int main() {
             }
             cerr << "  eval=" << evaluate(s2, true) << endl;
         }
+        cerr << "W " << (int)(W3[0]*100) << " " << (int)(W3[1]*100) << " " << (int)(W3[2]*100) << " e " << (int)errM[0] << " " << (int)errM[1] << " " << (int)errM[2] << endl;
         cerr << "t=" << turnNo << " it=" << it1 << "/" << it2 << " sc=" << (long long)best.score << endl;
         turnNo++;
     }
