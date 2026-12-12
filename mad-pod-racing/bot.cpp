@@ -15,7 +15,7 @@ bool HSEED = true, MSEED = false;
 double ROBUST = 0.3, HOFF = 0;
 int STK = 0; double STKR = 1.0;
 double BMODEL = 0; int STKM = 0;
-bool OSRCH = true; double OSW = 0.3, OSF = 0.25;
+bool OSR2 = false; bool OSRCH = true; double OSW = 0.3, OSF = 0.25;
 bool ADAPT = false; double W3[3] = {0.7, 0.3, 0.0}; double errM[3] = {250, 300, 350}; double AFLOOR = 0.3, AEMA = 0.1, ATEMP = 40, ACLR = 1100;
 int ASK = 0; double ASW = 3; bool assistOn = false;
 bool DRIFT3 = false;
@@ -525,6 +525,7 @@ int main() {
     if (getenv("CG_NODRIFT")) DRIFT3 = false;
     if (getenv("CG_ASK")) ASK = atoi(getenv("CG_ASK"));
     if (getenv("CG_ASW")) ASW = atof(getenv("CG_ASW"));
+    if (getenv("CG_OSR2")) OSR2 = true;
     if (getenv("CG_NOOS")) OSRCH = false;
     if (getenv("CG_OSW")) OSW = atof(getenv("CG_OSW"));
     if (getenv("CG_OSF")) OSF = atof(getenv("CG_OSF"));
@@ -657,6 +658,18 @@ int main() {
         }
         // 2) my search
         if (haveBest) shiftSol(best);
+        if (OSR2 && oppPlanned) {
+            int itx = 0;
+            best = search(true, haveBest ? &best : nullptr, total * 0.6, start, it2);
+            haveBest = true;
+            for (int k = 0; k < 2; k++) for (int d = 0; d < DEPTH; d++) { myRot[k][d] = best.rot[k][d]; myThr[k][d] = best.thr[k][d]; }
+            myPlanned = true; oppPlanned = false;
+            oppBest = search(false, &oppBest, total * 0.75, start, itx);
+            for (int k = 0; k < 2; k++) for (int d = 0; d < DEPTH; d++) { oppRot[k][d] = oppBest.rot[k][d]; oppThr[k][d] = oppBest.thr[k][d]; }
+            oppPlanned = true; myPlanned = false;
+            best = search(true, &best, total, start, itx);
+            it2 += itx;
+        } else
         best = search(true, haveBest ? &best : nullptr, total, start, it2);
         haveBest = true;
 
