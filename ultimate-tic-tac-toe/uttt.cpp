@@ -5,7 +5,7 @@ using namespace std;
 using namespace std::chrono;
 
 static bool WINM[512];
-int ROLL = 1, ROLLP = 100; double UCTC = 0.4;
+int ROLL = 1, ROLLP = 100; double UCTC = 0.4, TSC = 1;
 static inline uint32_t rng() { static uint32_t s = 88172645u; s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
 
 struct St {
@@ -48,13 +48,15 @@ static const int MAXN = 3000000;
 static Node pool[MAXN];
 int pn;
 
-int rollout(St s) {
+static uint16_t WC[512];  // cells c (not in mask) such that mask | 1<<c is a win
+static inline int selectBit(uint32_t m, int k) { while (k--) m &= m - 1; return __builtin_ctz(m); }
+int FAST = 1;
+int rolloutSlow(St s) {
     uint8_t mv[81];
     while (s.winner < 0) {
         int n = s.moves(mv);
         int pick = mv[rng() % n];
         if (ROLL) {
-            // smart rollout: take a game-winning move, else (often) a small-board-winning move
             int p = s.turn, cand = -1;
             for (int i = 0; i < n; i++) {
                 int g = mv[i] / 9, c = mv[i] % 9;
@@ -64,6 +66,40 @@ int rollout(St s) {
                 }
             }
             if (cand >= 0 && (rng() % 100) < ROLLP) pick = cand;
+        }
+        s.play(pick);
+    }
+    return s.winner;
+}
+int rollout(St s) {
+    if (!FAST) return rolloutSlow(s);
+    while (s.winner < 0) {
+        int p = s.turn;
+        uint16_t allowed = (s.next >= 0 && !((s.closed >> s.next) & 1)) ? (1 << s.next) : (~s.closed & 511);
+        uint16_t fr[9];
+        int total = 0, wtot = 0;
+        uint16_t gw = WC[s.mw[p]] & allowed, wcell[9];
+        int pick = -1;
+        for (uint16_t a = allowed; a; a &= a - 1) {
+            int g = __builtin_ctz(a);
+            fr[g] = ~(s.b[0][g] | s.b[1][g]) & 511;
+            total += __builtin_popcount(fr[g]);
+            wcell[g] = ROLL ? (WC[s.b[p][g]] & fr[g]) : 0;
+            if (wcell[g]) {
+                if ((gw >> g) & 1) { pick = g * 9 + __builtin_ctz(wcell[g]); break; }
+                wtot += __builtin_popcount(wcell[g]);
+            }
+        }
+        if (pick < 0) {
+            bool useW = wtot > 0;
+            int k = rng() % (useW ? wtot : total);
+            for (uint16_t a = allowed; a; a &= a - 1) {
+                int g = __builtin_ctz(a);
+                uint16_t m = useW ? wcell[g] : fr[g];
+                int c = __builtin_popcount(m);
+                if (k < c) { pick = g * 9 + selectBit(m, k); break; }
+                k -= c;
+            }
         }
         s.play(pick);
     }
@@ -147,9 +183,12 @@ int negamax(int p, int &bm) {
 
 int main() {
     for (int m = 0; m < 512; m++) { WINM[m] = false; for (auto &l : LN) if ((m >> l[0] & 1) && (m >> l[1] & 1) && (m >> l[2] & 1)) WINM[m] = true; }
+    for (int m = 0; m < 512; m++) { WC[m] = 0; for (int c = 0; c < 9; c++) if (!((m >> c) & 1) && WINM[m | (1 << c)]) WC[m] |= 1 << c; }
+    if (getenv("U_FAST")) FAST = atoi(getenv("U_FAST"));
     if (getenv("U_ROLL")) ROLL = atoi(getenv("U_ROLL"));
     if (getenv("U_ROLLP")) ROLLP = atoi(getenv("U_ROLLP"));
     if (getenv("U_REUSE")) REUSE = atoi(getenv("U_REUSE"));
+    if (getenv("U_TS")) TSC = atof(getenv("U_TS"));
     if (getenv("U_C")) UCTC = atof(getenv("U_C"));
     St st; st.init();
     int turnNo = 0; bool ultimate = false;
@@ -174,7 +213,7 @@ int main() {
             }
             st.turn = 0;
             long long its;
-            int m = mcts(st, turnNo == 0 ? 900 : 90, t0, its);
+            int m = mcts(st, turnNo == 0 ? 900 : 90 * TSC, t0, its);
             int g = m / 9, c = m % 9;
             int r = (g / 3) * 3 + c / 3, col = (g % 3) * 3 + c % 3;
             bool ok = false; for (auto &v : va) if (v.first == r && v.second == col) ok = true;
