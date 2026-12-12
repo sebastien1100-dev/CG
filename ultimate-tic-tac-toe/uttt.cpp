@@ -48,7 +48,8 @@ static const int MAXN = 3000000;
 static Node pool[MAXN];
 int pn;
 
-static uint16_t WC[512];  // cells c (not in mask) such that mask | 1<<c is a win
+static uint16_t WC[512];
+static const int TBL = 1 << 20; static float INV[TBL], ISQ[TBL], SQLN[TBL];  // cells c (not in mask) such that mask | 1<<c is a win
 static inline int selectBit(uint32_t m, int k) { while (k--) m &= m - 1; return __builtin_ctz(m); }
 int FAST = 1;
 int rolloutSlow(St s) {
@@ -127,11 +128,12 @@ int mcts(const St &root, double ms, steady_clock::time_point t0, long long &its)
         // selection
         while (pool[cur].nch > 0) {
             Node &nd = pool[cur];
-            double lnN = log((double)nd.n + 1);
-            int best = -1; double bv = -1e9;
+            float cl = UCTC * (nd.n + 1 < TBL ? SQLN[nd.n + 1] : sqrtf(logf((float)nd.n + 1)));
+            int best = -1; float bv = -1e9f;
             for (int i = 0; i < nd.nch; i++) {
                 Node &ch = pool[nd.first + i];
-                double v = ch.n == 0 ? 1e9 + (rng() & 1023) : ch.w / ch.n + UCTC * sqrt(lnN / ch.n);
+                if (ch.n == 0) { best = nd.first + i; break; }
+                float v = ch.n < TBL ? ch.w * INV[ch.n] + cl * ISQ[ch.n] : ch.w / ch.n + cl / sqrtf((float)ch.n);
                 if (v > bv) { bv = v; best = nd.first + i; }
             }
             cur = best;
@@ -184,6 +186,7 @@ int negamax(int p, int &bm) {
 int main() {
     for (int m = 0; m < 512; m++) { WINM[m] = false; for (auto &l : LN) if ((m >> l[0] & 1) && (m >> l[1] & 1) && (m >> l[2] & 1)) WINM[m] = true; }
     for (int m = 0; m < 512; m++) { WC[m] = 0; for (int c = 0; c < 9; c++) if (!((m >> c) & 1) && WINM[m | (1 << c)]) WC[m] |= 1 << c; }
+    for (int i = 1; i < TBL; i++) { INV[i] = 1.0f / i; ISQ[i] = 1.0f / sqrtf((float)i); SQLN[i] = sqrtf(logf((float)i)); }
     if (getenv("U_FAST")) FAST = atoi(getenv("U_FAST"));
     if (getenv("U_ROLL")) ROLL = atoi(getenv("U_ROLL"));
     if (getenv("U_ROLLP")) ROLLP = atoi(getenv("U_ROLLP"));
