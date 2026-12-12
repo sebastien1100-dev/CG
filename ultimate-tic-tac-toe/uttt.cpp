@@ -70,9 +70,16 @@ int rollout(St s) {
     return s.winner;
 }
 
+int R = 0; bool haveTree = false; int REUSE = 1;
+void advance(int m) {  // move the root down the tree after a move is played
+    if (!haveTree) return;
+    Node &nd = pool[R];
+    for (int i = 0; i < nd.nch; i++) if (pool[nd.first + i].move == m) { R = nd.first + i; pool[R].parent = -1; return; }
+    haveTree = false;
+}
 int mcts(const St &root, double ms, steady_clock::time_point t0, long long &its) {
-    pn = 1;
-    pool[0] = {-1, 0, -1, 255, 0, 0};
+    if (!REUSE || !haveTree || pn > MAXN / 2) { pn = 1; R = 0; pool[0] = {-1, 0, -1, 255, 0, 0}; }
+    haveTree = true;
     uint8_t mv[81];
     its = 0;
     while (true) {
@@ -80,7 +87,7 @@ int mcts(const St &root, double ms, steady_clock::time_point t0, long long &its)
         if (pn > MAXN - 100) break;
         its++;
         St s = root;
-        int cur = 0;
+        int cur = R;
         // selection
         while (pool[cur].nch > 0) {
             Node &nd = pool[cur];
@@ -96,7 +103,7 @@ int mcts(const St &root, double ms, steady_clock::time_point t0, long long &its)
             if (s.winner >= 0) break;
         }
         // expansion
-        if (s.winner < 0 && pool[cur].nch == 0 && (pool[cur].n > 0 || cur == 0)) {
+        if (s.winner < 0 && pool[cur].nch == 0 && (pool[cur].n > 0 || cur == R)) {
             int n = s.moves(mv);
             pool[cur].first = pn; pool[cur].nch = n;
             for (int i = 0; i < n; i++) pool[pn++] = {-1, 0, cur, mv[i], 0, 0};
@@ -107,12 +114,12 @@ int mcts(const St &root, double ms, steady_clock::time_point t0, long long &its)
         // backprop: node's move was made by player (turn before move)
         for (int x = cur; x >= 0; x = pool[x].parent) {
             pool[x].n++;
-            if (x == 0) break;
+            if (x == R) break;
             // who made pool[x].move? reconstruct: depth parity relative to root.turn
             // store via sign trick below
         }
         // second pass for rewards with parity
-        int depth = 0; for (int x = cur; x > 0; x = pool[x].parent) depth++;
+        int depth = 0; for (int x = cur; x != R; x = pool[x].parent) depth++;
         int x = cur;
         for (int d = depth; d > 0; d--, x = pool[x].parent) {
             int mover = (root.turn + d - 1) & 1;
@@ -120,7 +127,7 @@ int mcts(const St &root, double ms, steady_clock::time_point t0, long long &its)
         }
     }
     int best = -1, bn = -1;
-    for (int i = 0; i < pool[0].nch; i++) { Node &ch = pool[pool[0].first + i]; if (ch.n > bn) { bn = ch.n; best = ch.move; } }
+    for (int i = 0; i < pool[R].nch; i++) { Node &ch = pool[pool[R].first + i]; if (ch.n > bn) { bn = ch.n; best = ch.move; } }
     return best;
 }
 
@@ -142,6 +149,7 @@ int main() {
     for (int m = 0; m < 512; m++) { WINM[m] = false; for (auto &l : LN) if ((m >> l[0] & 1) && (m >> l[1] & 1) && (m >> l[2] & 1)) WINM[m] = true; }
     if (getenv("U_ROLL")) ROLL = atoi(getenv("U_ROLL"));
     if (getenv("U_ROLLP")) ROLLP = atoi(getenv("U_ROLLP"));
+    if (getenv("U_REUSE")) REUSE = atoi(getenv("U_REUSE"));
     if (getenv("U_C")) UCTC = atof(getenv("U_C"));
     St st; st.init();
     int turnNo = 0; bool ultimate = false;
@@ -162,6 +170,7 @@ int main() {
                 if (turnNo == 0) { /* opponent started: we are second */ }
                 int g = (orow / 3) * 3 + ocol / 3, c = (orow % 3) * 3 + ocol % 3;
                 st.play(g * 9 + c);  // turn flips to 0 (us)
+                advance(g * 9 + c);
             }
             st.turn = 0;
             long long its;
@@ -173,8 +182,9 @@ int main() {
                 cerr << "desync" << endl;
                 r = va[0].first; col = va[0].second; g = (r / 3) * 3 + col / 3; c = (r % 3) * 3 + col % 3; m = g * 9 + c;
             }
-            cerr << "its=" << its << " nodes=" << pn << endl;
+            cerr << "its=" << its << " nodes=" << pn << " rootn=" << pool[R].n << endl;
             st.play(m);
+            advance(m);
             cout << r << " " << col << endl;
         }
         turnNo++;
