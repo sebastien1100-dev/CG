@@ -1,0 +1,167 @@
+// Ultimate Tic-Tac-Toe: perfect minimax on a single 3x3 grid (Wood), UCT MCTS on the full game.
+#pragma GCC optimize("O3,inline")
+#include <bits/stdc++.h>
+using namespace std;
+using namespace std::chrono;
+
+static bool WINM[512];
+static inline uint32_t rng() { static uint32_t s = 88172645u; s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
+
+struct St {
+    uint16_t b[2][9];
+    uint16_t mw[2], closed;
+    int8_t next, turn, winner;  // winner: -1 none, 0/1, 2 draw
+    void init() { memset(this, 0, sizeof(*this)); next = -1; winner = -1; }
+    int moves(uint8_t *out) const {  // encoded board*9+cell
+        int n = 0;
+        auto add = [&](int g) {
+            uint16_t free = ~(b[0][g] | b[1][g]) & 511;
+            while (free) { int c = __builtin_ctz(free); free &= free - 1; out[n++] = g * 9 + c; }
+        };
+        if (next >= 0 && !((closed >> next) & 1)) add(next);
+        else for (int g = 0; g < 9; g++) if (!((closed >> g) & 1)) add(g);
+        return n;
+    }
+    void play(int m) {
+        int g = m / 9, c = m % 9, p = turn;
+        b[p][g] |= 1 << c;
+        if (WINM[b[p][g]]) { mw[p] |= 1 << g; closed |= 1 << g; }
+        else if (((b[0][g] | b[1][g]) & 511) == 511) closed |= 1 << g;
+        next = ((closed >> c) & 1) ? -1 : c;
+        if (WINM[mw[p]]) winner = p;
+        else if (closed == 511) {
+            int a = __builtin_popcount(mw[0]), bb = __builtin_popcount(mw[1]);
+            winner = a > bb ? 0 : bb > a ? 1 : 2;
+        }
+        turn ^= 1;
+    }
+};
+
+struct Node {
+    int first, nch;   // children indices
+    int parent;
+    uint8_t move;
+    float w; int n;   // w from the perspective of the player who made `move`
+};
+static const int MAXN = 3000000;
+static Node pool[MAXN];
+int pn;
+
+int rollout(St s) {
+    uint8_t mv[81];
+    while (s.winner < 0) {
+        int n = s.moves(mv);
+        // take an immediately winning small-board move if any (cheap heuristic)
+        int pick = mv[rng() % n];
+        s.play(pick);
+    }
+    return s.winner;
+}
+
+int mcts(const St &root, double ms, steady_clock::time_point t0, long long &its) {
+    pn = 1;
+    pool[0] = {-1, 0, -1, 255, 0, 0};
+    uint8_t mv[81];
+    its = 0;
+    while (true) {
+        if ((its & 63) == 0 && duration<double, milli>(steady_clock::now() - t0).count() > ms) break;
+        if (pn > MAXN - 100) break;
+        its++;
+        St s = root;
+        int cur = 0;
+        // selection
+        while (pool[cur].nch > 0) {
+            Node &nd = pool[cur];
+            double lnN = log((double)nd.n + 1);
+            int best = -1; double bv = -1e9;
+            for (int i = 0; i < nd.nch; i++) {
+                Node &ch = pool[nd.first + i];
+                double v = ch.n == 0 ? 1e9 + (rng() & 1023) : ch.w / ch.n + 1.0 * sqrt(lnN / ch.n);
+                if (v > bv) { bv = v; best = nd.first + i; }
+            }
+            cur = best;
+            s.play(pool[cur].move);
+            if (s.winner >= 0) break;
+        }
+        // expansion
+        if (s.winner < 0 && pool[cur].nch == 0 && (pool[cur].n > 0 || cur == 0)) {
+            int n = s.moves(mv);
+            pool[cur].first = pn; pool[cur].nch = n;
+            for (int i = 0; i < n; i++) pool[pn++] = {-1, 0, cur, mv[i], 0, 0};
+            cur = pool[cur].first + rng() % n;
+            s.play(pool[cur].move);
+        }
+        int w = s.winner >= 0 ? s.winner : rollout(s);
+        // backprop: node's move was made by player (turn before move)
+        for (int x = cur; x >= 0; x = pool[x].parent) {
+            pool[x].n++;
+            if (x == 0) break;
+            // who made pool[x].move? reconstruct: depth parity relative to root.turn
+            // store via sign trick below
+        }
+        // second pass for rewards with parity
+        int depth = 0; for (int x = cur; x > 0; x = pool[x].parent) depth++;
+        int x = cur;
+        for (int d = depth; d > 0; d--, x = pool[x].parent) {
+            int mover = (root.turn + d - 1) & 1;
+            pool[x].w += w == 2 ? 0.5f : (w == mover ? 1.0f : 0.0f);
+        }
+    }
+    int best = -1, bn = -1;
+    for (int i = 0; i < pool[0].nch; i++) { Node &ch = pool[pool[0].first + i]; if (ch.n > bn) { bn = ch.n; best = ch.move; } }
+    return best;
+}
+
+// ---- Wood: single 3x3 grid, perfect play
+int ttt[9];  // 0 empty, 1 me, 2 opp
+static const int LN[8][3] = {{0,1,2},{3,4,5},{6,7,8},{0,3,6},{1,4,7},{2,5,8},{0,4,8},{2,4,6}};
+int tttWin() { for (auto &l : LN) if (ttt[l[0]] && ttt[l[0]] == ttt[l[1]] && ttt[l[1]] == ttt[l[2]]) return ttt[l[0]]; return 0; }
+int negamax(int p, int &bm) {
+    int w = tttWin(); if (w) return w == p ? 10 : -10;
+    int best = -100; bool any = false;
+    for (int i = 0; i < 9; i++) if (!ttt[i]) {
+        any = true; ttt[i] = p; int dummy; int v = -negamax(3 - p, dummy); ttt[i] = 0;
+        if (v > best) { best = v; bm = i; }
+    }
+    return any ? best : 0;
+}
+
+int main() {
+    for (int m = 0; m < 512; m++) { WINM[m] = false; for (auto &l : LN) if ((m >> l[0] & 1) && (m >> l[1] & 1) && (m >> l[2] & 1)) WINM[m] = true; }
+    St st; st.init();
+    int turnNo = 0; bool ultimate = false;
+    while (true) {
+        int orow, ocol; if (!(cin >> orow >> ocol)) return 0;
+        auto t0 = steady_clock::now();
+        int n; cin >> n; vector<pair<int,int>> va(n);
+        for (auto &v : va) cin >> v.first >> v.second;
+        if (turnNo == 0) { ultimate = false; for (auto &v : va) if (v.first > 2 || v.second > 2) ultimate = true; if (n == 81) ultimate = true; }
+        if (!ultimate) {
+            if (orow >= 0) ttt[orow * 3 + ocol] = 2;
+            int bm = va[0].first * 3 + va[0].second; negamax(1, bm);
+            ttt[bm] = 1;
+            cout << bm / 3 << " " << bm % 3 << endl;
+        } else {
+            if (orow >= 0) {
+                st.turn = 1;  // the opponent is player 1
+                if (turnNo == 0) { /* opponent started: we are second */ }
+                int g = (orow / 3) * 3 + ocol / 3, c = (orow % 3) * 3 + ocol % 3;
+                st.play(g * 9 + c);  // turn flips to 0 (us)
+            }
+            st.turn = 0;
+            long long its;
+            int m = mcts(st, turnNo == 0 ? 900 : 90, t0, its);
+            int g = m / 9, c = m % 9;
+            int r = (g / 3) * 3 + c / 3, col = (g % 3) * 3 + c % 3;
+            bool ok = false; for (auto &v : va) if (v.first == r && v.second == col) ok = true;
+            if (!ok) {  // safety: our state disagrees with the referee
+                cerr << "desync" << endl;
+                r = va[0].first; col = va[0].second; g = (r / 3) * 3 + col / 3; c = (r % 3) * 3 + col % 3; m = g * 9 + c;
+            }
+            cerr << "its=" << its << " nodes=" << pn << endl;
+            st.play(m);
+            cout << r << " " << col << endl;
+        }
+        turnNo++;
+    }
+}
