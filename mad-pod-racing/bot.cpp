@@ -212,6 +212,7 @@ bool myPlanned = false;
 double oppRot[2][DEPTH];
 int oppThr[2][DEPTH];
 const int MAXSTY = 3;
+int EXT = 0; double EXTW = 5;
 int NSTY = 3, curStyle = 0, oppStyle = 0; double OSFS = 0.15;
 double oppRotS[MAXSTY][2][DEPTH]; int oppThrS[MAXSTY][2][DEPTH];
 bool oppPlanned = false;
@@ -383,7 +384,31 @@ double simulate1(const Sol &sol, bool mine) {
         if (INTER > 0 && mine) acc += INTER * (progress(s.p[racerIdx]) - progress(s.p[2 + oppRacerIdx]));
         if (s.p[0].passed >= totalCps || s.p[1].passed >= totalCps || s.p[2].passed >= totalCps || s.p[3].passed >= totalCps) break;
     }
-    return evaluate(s, mine) + acc;
+    double base = evaluate(s, mine) + acc;
+    if (EXT > 0 && mine) {
+        double pr0 = progress(s.p[racerIdx]), po0 = progress(s.p[2 + oppRacerIdx]);
+        // horizon extension: a few more turns of simple piloting, so plans that end well placed score better
+        for (int e = 0; e < EXT; e++) {
+            if (s.p[0].passed >= totalCps || s.p[1].passed >= totalCps || s.p[2].passed >= totalCps || s.p[3].passed >= totalCps) break;
+            for (int k = 0; k < 4; k++) {
+                double r; int t;
+                if (k < 2) {
+                    if (k == racerIdx) heurMove(s.p[k], r, t);
+                    else hunterMove(s, k, s.p[2 + oppRacerIdx], r, t);
+                } else {
+                    int kk = k - 2;
+                    if (kk != oppRacerIdx && (P[6] > 0 || (oppPlanned && curStyle != 0))) hunterMove(s, k, s.p[racerIdx], r, t);
+                    else if (kk != oppRacerIdx && P[6] < 0) { r = 0; t = 0; }
+                    else heurMove(s.p[k], r, t);
+                }
+                if (t == SHIELD) t = MAXT;
+                applyMove(s.p[k], r, t, s.boost[k / 2]);
+            }
+            movePods(s);
+        }
+        base += EXTW * ((progress(s.p[racerIdx]) - pr0) - (progress(s.p[2 + oppRacerIdx]) - po0));
+    }
+    return base;
 }
 
 // ---- opponent racer prediction: small pure-race search (calibrated on real games)
@@ -551,6 +576,8 @@ int main() {
     if (getenv("CG_ASW")) ASW = atof(getenv("CG_ASW"));
     if (getenv("CG_NOURGSEL")) URGSEL = false;
     if (getenv("CG_OSR2")) OSR2 = true;
+    if (getenv("CG_EXTW")) EXTW = atof(getenv("CG_EXTW"));
+    if (getenv("CG_EXT")) EXT = atoi(getenv("CG_EXT"));
     if (getenv("CG_NSTY")) NSTY = atoi(getenv("CG_NSTY"));
     if (getenv("CG_OSFS")) OSFS = atof(getenv("CG_OSFS"));
     if (getenv("CG_NOOS")) OSRCH = false;
