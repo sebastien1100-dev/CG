@@ -212,6 +212,7 @@ bool myPlanned = false;
 double oppRot[2][DEPTH];
 int oppThr[2][DEPTH];
 const int MAXSTY = 3;
+bool BSEED = true, SSEED = true;
 int EXT = 0; double EXTW = 5;
 int NSTY = 1, curStyle = 0, oppStyle = 0; double OSFS = 0.15;
 double oppRotS[MAXSTY][2][DEPTH]; int oppThrS[MAXSTY][2][DEPTH];
@@ -517,6 +518,19 @@ Sol search(bool mine, Sol *prev, double timeLimitMs, steady_clock::time_point st
     int n = 0;
     if (prev) { pop[n] = *prev; n++; }
     pop[n++] = heuristicSol(mine);
+    if (BSEED && mine && cur.boost[0] > 0) {
+        // explicit boost candidates: the boost is otherwise rarely found by mutation
+        Sol b = prev ? *prev : pop[n - 1]; b.thr[racerIdx][0] = BOOSTV; pop[n++] = b;
+        Sol h = pop[prev ? 1 : 0]; h.thr[racerIdx][0] = BOOSTV; pop[n++] = h;
+    }
+    if (SSEED && mine && prev) {
+        // explicit shield candidates when an enemy pod is close
+        for (int k = 0; k < 2 && n < POP; k++) {
+            bool close = false;
+            for (int j = 2; j < 4; j++) if (dist(cur.p[k].x, cur.p[k].y, cur.p[j].x, cur.p[j].y) < 2000) close = true;
+            if (close && cur.p[k].shieldCd == 0) { Sol c = *prev; c.thr[k][0] = SHIELD; pop[n++] = c; }
+        }
+    }
     if (MSEED && mine) {
         double save = HR_LEAD;
         HR_LEAD = 1.5; pop[n++] = heuristicSol(mine);
@@ -576,6 +590,8 @@ int main() {
     if (getenv("CG_ASW")) ASW = atof(getenv("CG_ASW"));
     if (getenv("CG_NOURGSEL")) URGSEL = false;
     if (getenv("CG_OSR2")) OSR2 = true;
+    if (getenv("CG_NOSSEED")) SSEED = false;
+    if (getenv("CG_NOBSEED")) BSEED = false;
     if (getenv("CG_EXTW")) EXTW = atof(getenv("CG_EXTW"));
     if (getenv("CG_EXT")) EXT = atoi(getenv("CG_EXT"));
     if (getenv("CG_NSTY")) NSTY = atoi(getenv("CG_NSTY"));
