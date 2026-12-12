@@ -15,6 +15,7 @@ bool HSEED = true, MSEED = false;
 double ROBUST = 0.3, HOFF = 0;
 int STK = 0; double STKR = 1.0;
 double BMODEL = 0; int STKM = 0;
+bool OSRCH = true; double OSW = 0.3, OSF = 0.25;
 bool ADAPT = false; double W3[3] = {0.7, 0.3, 0.0}; double errM[3] = {250, 300, 350}; double AFLOOR = 0.3, AEMA = 0.1, ATEMP = 40, ACLR = 1100;
 int ASK = 0; double ASW = 3; bool assistOn = false;
 bool DRIFT3 = false;
@@ -305,6 +306,17 @@ double evaluate(const State &s, bool mine) {
 // simulate solution for team (mine=true: my pods controlled by sol, opp by plan/heuristic)
 double simulate1(const Sol &sol, bool mine);
 double simulate(const Sol &sol, bool mine) {
+    if (OSRCH && mine && oppPlanned) {
+        // mix: fixed blocker models (aggressive / passive) plus the searched opponent plan
+        oppPlanned = false;
+        double save = P[6];
+        P[6] = 1; double a = simulate1(sol, mine);
+        P[6] = 0; double b = simulate1(sol, mine);
+        P[6] = save;
+        oppPlanned = true;
+        double c = simulate1(sol, mine);
+        return (1 - OSW) * (a * (1 - ROBUST) + b * ROBUST) + OSW * c;
+    }
     if (ADAPT && mine) {
         double save = P[6], v = 0;
         P[6] = 1; v += W3[0] * simulate1(sol, mine);
@@ -513,6 +525,9 @@ int main() {
     if (getenv("CG_NODRIFT")) DRIFT3 = false;
     if (getenv("CG_ASK")) ASK = atoi(getenv("CG_ASK"));
     if (getenv("CG_ASW")) ASW = atof(getenv("CG_ASW"));
+    if (getenv("CG_NOOS")) OSRCH = false;
+    if (getenv("CG_OSW")) OSW = atof(getenv("CG_OSW"));
+    if (getenv("CG_OSF")) OSF = atof(getenv("CG_OSF"));
     if (getenv("CG_NOADAPT")) ADAPT = false;
     if (getenv("CG_ATEMP")) ATEMP = atof(getenv("CG_ATEMP"));
     if (getenv("CG_ACLR")) ACLR = atof(getenv("CG_ACLR"));
@@ -616,7 +631,7 @@ int main() {
 
         double total = (turnNo == 0 ? 600 : 42) * timeScale;
         int it1 = 0, it2 = 0;
-        bool useOpp = USEOPP || getenv("CG_OPP") != nullptr || P[7] > 0;
+        bool useOpp = OSRCH || USEOPP || getenv("CG_OPP") != nullptr || P[7] > 0;
         oppPlanned = false;
         if (useOpp) {
             if (haveBest) {
@@ -625,7 +640,7 @@ int main() {
                 myPlanned = getenv("CG_NOMYPLAN") == nullptr;
             }
             if (haveOpp) shiftSol(oppBest);
-            oppBest = search(false, haveOpp ? &oppBest : nullptr, total * (P[7] > 0 ? P[7] : 0.3), start, it1);
+            oppBest = search(false, haveOpp ? &oppBest : nullptr, total * (P[7] > 0 ? P[7] : OSF), start, it1);
             haveOpp = true;
             for (int k = 0; k < 2; k++) for (int d = 0; d < DEPTH; d++) { oppRot[k][d] = oppBest.rot[k][d]; oppThr[k][d] = oppBest.thr[k][d]; }
             oppPlanned = true;
