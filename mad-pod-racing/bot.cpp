@@ -15,6 +15,7 @@ bool HSEED = true, MSEED = false;
 double ROBUST = 0.3, HOFF = 0;
 int STK = 0; double STKR = 1.0;
 double BMODEL = 0; int STKM = 0;
+int urgPod = -1; bool URGSEL = true;
 bool OSR2 = false; bool OSRCH = true; double OSW = 0.3, OSF = 0.25;
 bool ADAPT = false; double W3[3] = {0.7, 0.3, 0.0}; double errM[3] = {250, 300, 350}; double AFLOOR = 0.3, AEMA = 0.1, ATEMP = 40, ACLR = 1100;
 int ASK = 0; double ASW = 3; bool assistOn = false;
@@ -296,7 +297,9 @@ double evaluate(const State &s, bool mine) {
             else {
                 double d0 = dist(me[0]->x, me[0]->y, cpx[me[0]->ncp], cpy[me[0]->ncp]);
                 double d1 = dist(me[1]->x, me[1]->y, cpx[me[1]->ncp], cpy[me[1]->ncp]);
-                score -= (URGSUM ? d0 + d1 : min(d0, d1)) * P[0] * URGW * frac;
+                double du = URGSUM ? d0 + d1 : min(d0, d1);
+                if (urgPod >= 0 && mine) du = urgPod == 0 ? d0 : d1;
+                score -= du * P[0] * URGW * frac;
             }
         }
     }
@@ -525,6 +528,7 @@ int main() {
     if (getenv("CG_NODRIFT")) DRIFT3 = false;
     if (getenv("CG_ASK")) ASK = atoi(getenv("CG_ASK"));
     if (getenv("CG_ASW")) ASW = atof(getenv("CG_ASW"));
+    if (getenv("CG_NOURGSEL")) URGSEL = false;
     if (getenv("CG_OSR2")) OSR2 = true;
     if (getenv("CG_NOOS")) OSRCH = false;
     if (getenv("CG_OSW")) OSW = atof(getenv("CG_OSW"));
@@ -623,6 +627,11 @@ int main() {
             if (racerIdx != lastRacer || cur.p[racerIdx].passed != lastRacerPassed) racerSince = 0; else racerSince++;
             lastRacer = racerIdx; lastRacerPassed = cur.p[racerIdx].passed;
             ROBUST = (STK > 0 && racerSince > STK) ? STKR : ROB0;
+            urgPod = -1;
+            if (URGSEL) {
+                const Pod &r = cur.p[racerIdx], &ob = cur.p[2 + 1 - oppRacerIdx];
+                if (racerSince > 15 && dist(r.x, r.y, ob.x, ob.y) < 2500) urgPod = 1 - racerIdx;
+            }
             BMODEL = (STK > 0 && racerSince > STK && STKM) ? -1 : 0;
             {
                 const Pod &r = cur.p[racerIdx], &ob = cur.p[2 + 1 - oppRacerIdx];
