@@ -5,6 +5,7 @@ using namespace std;
 using namespace std::chrono;
 
 static bool WINM[512];
+int ROLL = 1, ROLLP = 80; double UCTC = 1.0;
 static inline uint32_t rng() { static uint32_t s = 88172645u; s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
 
 struct St {
@@ -51,8 +52,19 @@ int rollout(St s) {
     uint8_t mv[81];
     while (s.winner < 0) {
         int n = s.moves(mv);
-        // take an immediately winning small-board move if any (cheap heuristic)
         int pick = mv[rng() % n];
+        if (ROLL) {
+            // smart rollout: take a game-winning move, else (often) a small-board-winning move
+            int p = s.turn, cand = -1;
+            for (int i = 0; i < n; i++) {
+                int g = mv[i] / 9, c = mv[i] % 9;
+                if (WINM[s.b[p][g] | (1 << c)]) {
+                    if (WINM[s.mw[p] | (1 << g)]) { cand = mv[i]; break; }
+                    if (cand < 0 || (rng() & 1)) cand = mv[i];
+                }
+            }
+            if (cand >= 0 && (rng() % 100) < ROLLP) pick = cand;
+        }
         s.play(pick);
     }
     return s.winner;
@@ -76,7 +88,7 @@ int mcts(const St &root, double ms, steady_clock::time_point t0, long long &its)
             int best = -1; double bv = -1e9;
             for (int i = 0; i < nd.nch; i++) {
                 Node &ch = pool[nd.first + i];
-                double v = ch.n == 0 ? 1e9 + (rng() & 1023) : ch.w / ch.n + 1.0 * sqrt(lnN / ch.n);
+                double v = ch.n == 0 ? 1e9 + (rng() & 1023) : ch.w / ch.n + UCTC * sqrt(lnN / ch.n);
                 if (v > bv) { bv = v; best = nd.first + i; }
             }
             cur = best;
@@ -128,6 +140,9 @@ int negamax(int p, int &bm) {
 
 int main() {
     for (int m = 0; m < 512; m++) { WINM[m] = false; for (auto &l : LN) if ((m >> l[0] & 1) && (m >> l[1] & 1) && (m >> l[2] & 1)) WINM[m] = true; }
+    if (getenv("U_ROLL")) ROLL = atoi(getenv("U_ROLL"));
+    if (getenv("U_ROLLP")) ROLLP = atoi(getenv("U_ROLLP"));
+    if (getenv("U_C")) UCTC = atof(getenv("U_C"));
     St st; st.init();
     int turnNo = 0; bool ultimate = false;
     while (true) {
