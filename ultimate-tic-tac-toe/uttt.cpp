@@ -112,7 +112,7 @@ int rollout(St s) {
 }
 
 // ---- static evaluation (EVAL=1 replaces the rollout)
-int EVAL = 1; float EK = 8.0f, EK2 = 3.0f, ED = 2.0f, EW1 = 1.0f, EW2 = 4.0f, ETURN = 0.0f;
+int EVAL = 1; float EK = 8.0f, EK2 = 3.0f, ED = 2.0f, EW1 = 1.0f, EW2 = 4.0f, ETURN = 0.0f, EB = 0.0f, EF = 0.0f;
 static float PB[1 << 18];  // estimated chance that player 0 wins a small board, index b0<<9|b1
 static const int LNS[8][3] = {{0,1,2},{3,4,5},{6,7,8},{0,3,6},{1,4,7},{2,5,8},{0,4,8},{2,4,6}};
 void initEval() {
@@ -155,7 +155,18 @@ float evaluate(const St &s) {
         nl0 *= 1 - P[0][l[0]] * P[0][l[1]] * P[0][l[2]];
         nl1 *= 1 - P[1][l[0]] * P[1][l[1]] * P[1][l[2]];
     }
-    float x = EK * ((1 - nl0) - (1 - nl1)) + EK2 * (sum0 - sum1) / 9 + (s.turn == 0 ? ETURN : -ETURN);
+    float tb = ETURN;  // bonus for the side to move
+    if (EB != 0 || EF != 0) {
+        int p = s.turn;
+        bool freeMove = !(s.next >= 0 && !((s.closed >> s.next) & 1));
+        uint16_t allowed = freeMove ? (~s.closed & 511) : (1 << s.next);
+        if (freeMove) tb += EF;
+        for (uint16_t a = allowed; a; a &= a - 1) {
+            int g = __builtin_ctz(a);
+            if (WC[s.b[p][g]] & ~(s.b[0][g] | s.b[1][g]) & 511) { tb += EB; break; }
+        }
+    }
+    float x = EK * ((1 - nl0) - (1 - nl1)) + EK2 * (sum0 - sum1) / 9 + (s.turn == 0 ? tb : -tb);
     return 1.0f / (1.0f + expf(-x));
 }
 
@@ -281,6 +292,8 @@ int main() {
     if (getenv("U_EW1")) EW1 = atof(getenv("U_EW1"));
     if (getenv("U_EW2")) EW2 = atof(getenv("U_EW2"));
     if (getenv("U_ETURN")) ETURN = atof(getenv("U_ETURN"));
+    if (getenv("U_EB")) EB = atof(getenv("U_EB"));
+    if (getenv("U_EF")) EF = atof(getenv("U_EF"));
     initEval();
     St st; st.init();
     int turnNo = 0; bool ultimate = false;
