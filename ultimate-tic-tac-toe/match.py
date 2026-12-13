@@ -9,6 +9,6 @@ def play(a):
     w = int(subprocess.run(["python3", "referee.py", str(seed), x, y], capture_output=True, text=True).stdout.split()[0])
     if w == -1: return 0.5
     return float((w == 0) != sw)
-jobs = [(s0 + 2 * i + k, sw) for i in range(N) for k, sw in ((0, 0), (1, 1))]
+jobs = [(s0 + i, sw) for i in range(N) for sw in (0, 1)]  # same seed (same first seat) with both seat orders
 with ThreadPoolExecutor(2) as ex: r = list(ex.map(play, jobs))
 print(f"A {sum(r)}/{len(r)} = {sum(r)/len(r):.2f}")
