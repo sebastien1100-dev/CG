@@ -113,7 +113,7 @@ int rollout(St s) {
 }
 
 // ---- static evaluation (EVAL=1 replaces the rollout)
-int EVAL = 1; float EK = 5.0f, EK2 = 1.0f, ED = 2.0f, EW1 = 1.0f, EW2 = 4.0f, ETURN = 0.0f, EB = 0.0f, EF = 0.0f;
+int EVAL = 1; float EK = 5.0f, EK2 = 1.0f, ED = 2.0f, EW1 = 1.0f, EW2 = 4.0f, ETURN = 0.0f, EB = 0.0f, EF = 0.0f, ET = 0.0f;
 static float PB[1 << 18];  // estimated chance that player 0 wins a small board, index b0<<9|b1
 static const int LNS[8][3] = {{0,1,2},{3,4,5},{6,7,8},{0,3,6},{1,4,7},{2,5,8},{0,4,8},{2,4,6}};
 void initEval() {
@@ -248,6 +248,14 @@ float evaluate(const St &s) {
         }
     }
     float x = EK * ((1 - nl0) - (1 - nl1)) + EK2 * (sum0 - sum1) / 9 + (s.turn == 0 ? tb : -tb);
+    if (ET != 0) {  // two boards of a macro line held, third still open
+        float t = 0;
+        for (auto &l : LNS) {
+            float a0 = P[0][l[0]], b0 = P[0][l[1]], c0 = P[0][l[2]], a1 = P[1][l[0]], b1 = P[1][l[1]], c1 = P[1][l[2]];
+            t += a0 * b0 * (1 - c1) + a0 * c0 * (1 - b1) + b0 * c0 * (1 - a1) - a1 * b1 * (1 - c0) - a1 * c1 * (1 - b0) - b1 * c1 * (1 - a0);
+        }
+        x += ET * t / 8;
+    }
     return 1.0f / (1.0f + expf(-x));
 }
 
@@ -389,8 +397,9 @@ int main() {
     if (getenv("U_EW1")) EW1 = atof(getenv("U_EW1"));
     if (getenv("U_EW2")) EW2 = atof(getenv("U_EW2"));
     if (getenv("U_ETURN")) ETURN = atof(getenv("U_ETURN"));
-    if (getenv("U_IMB")) IMB = atof(getenv("U_IMB"));
     if (getenv("U_EB")) EB = atof(getenv("U_EB"));
+    if (getenv("U_ET")) ET = atof(getenv("U_ET"));
+    if (getenv("U_IMB")) IMB = atof(getenv("U_IMB"));
     if (getenv("U_EF")) EF = atof(getenv("U_EF"));
     if (getenv("U_LEARNW")) LEARNW = atoi(getenv("U_LEARNW"));
     if (getenv("U_WS")) WS = atof(getenv("U_WS"));
@@ -420,7 +429,7 @@ int main() {
             }
             st.turn = 0;
             long long its;
-            int m = mcts(st, turnNo == 0 ? 900 : 90 * TSC, t0, its);
+            int m = mcts(st, (turnNo == 0 ? 900 : 90) * TSC, t0, its);
             int g = m / 9, c = m % 9;
             int r = (g / 3) * 3 + c / 3, col = (g % 3) * 3 + c % 3;
             bool ok = false; for (auto &v : va) if (v.first == r && v.second == col) ok = true;
