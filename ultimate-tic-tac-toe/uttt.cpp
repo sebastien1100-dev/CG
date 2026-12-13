@@ -177,7 +177,7 @@ float PBx(int b0, int b1, int p) {  // chance player p wins this small board
 // value in [0,1] for player 0
 // learned macro-level model: x = sum W[i] * feature[i] (player 0 perspective)
 const int NF = 10;
-float W[NF] = {0};
+float W[NF] = {1.0666f, 2.1197f, 0.2224f, 0.5770f, 0.0490f, -0.1672f, 0.6914f, 2.6603f, 1.9362f, 2.5247f};
 int LEARNW = 0; float WS = 1.0f;
 void features(const St &s, float *f) {
     float P[2][9];
