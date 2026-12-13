@@ -5,6 +5,7 @@ using namespace std;
 using namespace std::chrono;
 
 static bool WINM[512];
+int SOLVER = 1;
 int ROLL = 1, ROLLP = 100; double UCTC = 1.2, TSC = 1;
 static inline uint32_t rng() { static uint32_t s = 88172645u; s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
 
@@ -43,6 +44,7 @@ struct Node {
     int parent;
     uint8_t move;
     float w; int n;   // w from the perspective of the player who made `move`
+    int8_t pr;        // solver: 1 proven win / -1 proven loss for the player who made `move`
 };
 static const int MAXN = 3000000;
 static Node pool[MAXN];
@@ -93,7 +95,7 @@ int rollout(St s) {
         }
         if (pick < 0) {
             bool useW = wtot > 0;
-            int k = rng() % (useW ? wtot : total);
+            int k = (int)(((uint64_t)rng() * (uint32_t)(useW ? wtot : total)) >> 32);
             for (uint16_t a = allowed; a; a &= a - 1) {
                 int g = __builtin_ctz(a);
                 uint16_t m = useW ? wcell[g] : fr[g];
@@ -132,6 +134,11 @@ int mcts(const St &root, double ms, steady_clock::time_point t0, long long &its)
             int best = -1; float bv = -1e9f;
             for (int i = 0; i < nd.nch; i++) {
                 Node &ch = pool[nd.first + i];
+                if (SOLVER && ch.pr) {
+                    if (ch.pr > 0) { best = nd.first + i; break; }
+                    if (bv < -1e8f) { bv = -1e8f + 1; best = nd.first + i; }
+                    continue;
+                }
                 if (ch.n == 0) { best = nd.first + i; break; }
                 float v = ch.n < TBL ? ch.w * INV[ch.n] + cl * ISQ[ch.n] : ch.w / ch.n + cl / sqrtf((float)ch.n);
                 if (v > bv) { bv = v; best = nd.first + i; }
@@ -147,6 +154,25 @@ int mcts(const St &root, double ms, steady_clock::time_point t0, long long &its)
             for (int i = 0; i < n; i++) pool[pn++] = {-1, 0, cur, mv[i], 0, 0};
             cur = pool[cur].first + rng() % n;
             s.play(pool[cur].move);
+        }
+        if (SOLVER && s.winner >= 0 && s.winner != 2) {
+            int mover = s.turn ^ 1;
+            pool[cur].pr = s.winner == mover ? 1 : -1;
+            // propagate proofs up the tree
+            for (int x = pool[cur].parent, y = cur; x >= 0 && y != R; y = x, x = pool[x].parent) {
+                Node &nx = pool[x];
+                int8_t np = 0;
+                bool allLoss = true;
+                for (int i = 0; i < nx.nch; i++) {
+                    int8_t p = pool[nx.first + i].pr;
+                    if (p > 0) { np = -1; break; }
+                    if (p >= 0) allLoss = false;
+                }
+                if (!np && allLoss) np = 1;
+                if (!np || nx.pr == np) break;
+                nx.pr = np;
+                if (x == R) break;
+            }
         }
         int w = s.winner >= 0 ? s.winner : rollout(s);
         // backprop: node's move was made by player (turn before move)
@@ -165,7 +191,8 @@ int mcts(const St &root, double ms, steady_clock::time_point t0, long long &its)
         }
     }
     int best = -1, bn = -1;
-    for (int i = 0; i < pool[R].nch; i++) { Node &ch = pool[pool[R].first + i]; if (ch.n > bn) { bn = ch.n; best = ch.move; } }
+    for (int i = 0; i < pool[R].nch; i++) { Node &ch = pool[pool[R].first + i]; if (SOLVER && ch.pr > 0) return ch.move; }
+    for (int i = 0; i < pool[R].nch; i++) { Node &ch = pool[pool[R].first + i]; int sc = (SOLVER && ch.pr < 0) ? -1 : ch.n; if (sc > bn) { bn = sc; best = ch.move; } }
     return best;
 }
 
@@ -187,6 +214,7 @@ int main() {
     for (int m = 0; m < 512; m++) { WINM[m] = false; for (auto &l : LN) if ((m >> l[0] & 1) && (m >> l[1] & 1) && (m >> l[2] & 1)) WINM[m] = true; }
     for (int m = 0; m < 512; m++) { WC[m] = 0; for (int c = 0; c < 9; c++) if (!((m >> c) & 1) && WINM[m | (1 << c)]) WC[m] |= 1 << c; }
     for (int i = 1; i < TBL; i++) { INV[i] = 1.0f / i; ISQ[i] = 1.0f / sqrtf((float)i); SQLN[i] = sqrtf(logf((float)i)); }
+    if (getenv("U_SOLVER")) SOLVER = atoi(getenv("U_SOLVER"));
     if (getenv("U_FAST")) FAST = atoi(getenv("U_FAST"));
     if (getenv("U_ROLL")) ROLL = atoi(getenv("U_ROLL"));
     if (getenv("U_ROLLP")) ROLLP = atoi(getenv("U_ROLLP"));
