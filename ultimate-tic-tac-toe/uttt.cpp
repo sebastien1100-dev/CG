@@ -175,7 +175,53 @@ float PBx(int b0, int b1, int p) {  // chance player p wins this small board
     return p == 0 ? PB[b0 << 9 | b1] : PB[b1 << 9 | b0];
 }
 // value in [0,1] for player 0
+// learned macro-level model: x = sum W[i] * feature[i] (player 0 perspective)
+const int NF = 10;
+float W[NF] = {0};
+int LEARNW = 0; float WS = 1.0f;
+void features(const St &s, float *f) {
+    float P[2][9];
+    for (int g = 0; g < 9; g++) {
+        if ((s.mw[0] >> g) & 1) { P[0][g] = 1; P[1][g] = 0; }
+        else if ((s.mw[1] >> g) & 1) { P[0][g] = 0; P[1][g] = 1; }
+        else if ((s.closed >> g) & 1) { P[0][g] = P[1][g] = 0; }
+        else { P[0][g] = PBx(s.b[0][g], s.b[1][g], 0); P[1][g] = PBx(s.b[0][g], s.b[1][g], 1); }
+    }
+    float nl0 = 1, nl1 = 1, two0 = 0, two1 = 0;
+    for (auto &l : LNS) {
+        float a0 = P[0][l[0]], b0 = P[0][l[1]], c0 = P[0][l[2]];
+        float a1 = P[1][l[0]], b1 = P[1][l[1]], c1 = P[1][l[2]];
+        nl0 *= 1 - a0 * b0 * c0; nl1 *= 1 - a1 * b1 * c1;
+        two0 += a0 * b0 * (1 - c1) + a0 * c0 * (1 - b1) + b0 * c0 * (1 - a1);
+        two1 += a1 * b1 * (1 - c0) + a1 * c1 * (1 - b0) + b1 * c1 * (1 - a0);
+    }
+    float sgn = s.turn == 0 ? 1.0f : -1.0f;
+    int p = s.turn;
+    bool freeMove = !(s.next >= 0 && !((s.closed >> s.next) & 1));
+    uint16_t allowed = freeMove ? (~s.closed & 511) : (1 << s.next);
+    float canWin = 0;
+    for (uint16_t a = allowed; a; a &= a - 1) {
+        int g = __builtin_ctz(a);
+        if (WC[s.b[p][g]] & ~(s.b[0][g] | s.b[1][g]) & 511) { canWin = 1; break; }
+    }
+    float sum = 0; for (int g = 0; g < 9; g++) sum += P[0][g] - P[1][g];
+    f[0] = (1 - nl0) - (1 - nl1);
+    f[1] = sum / 9;
+    f[2] = sgn;
+    f[3] = sgn * (freeMove ? 1.0f : 0.0f);
+    f[4] = sgn * canWin;
+    f[5] = freeMove ? 0.0f : sgn * (P[p][s.next] - P[p ^ 1][s.next]);
+    f[6] = P[0][4] - P[1][4];
+    f[7] = (P[0][0] + P[0][2] + P[0][6] + P[0][8] - P[1][0] - P[1][2] - P[1][6] - P[1][8]) / 4;
+    f[8] = (P[0][1] + P[0][3] + P[0][5] + P[0][7] - P[1][1] - P[1][3] - P[1][5] - P[1][7]) / 4;
+    f[9] = (two0 - two1) / 8;
+}
 float evaluate(const St &s) {
+    if (LEARNW) {
+        float f[NF]; features(s, f);
+        float x = 0; for (int i = 0; i < NF; i++) x += W[i] * f[i];
+        return 1.0f / (1.0f + expf(-WS * x));
+    }
     float P[2][9];
     float sum0 = 0, sum1 = 0;
     for (int g = 0; g < 9; g++) {
@@ -346,6 +392,8 @@ int main() {
     if (getenv("U_IMB")) IMB = atof(getenv("U_IMB"));
     if (getenv("U_EB")) EB = atof(getenv("U_EB"));
     if (getenv("U_EF")) EF = atof(getenv("U_EF"));
+    if (getenv("U_LEARNW")) LEARNW = atoi(getenv("U_LEARNW"));
+    if (getenv("U_WS")) WS = atof(getenv("U_WS"));
     if (getenv("U_LEARN")) LEARN = atoi(getenv("U_LEARN"));
     initEval();
     loadLearned();

@@ -7,6 +7,8 @@ static uint64_t cnt[1 << 18][3];
 int main(int argc, char **argv) {
     int games = atoi(argv[1]); double ms = atof(argv[2]); uint32_t seed = atoi(argv[3]);
     const char *out = argv[4];
+    const char *fout = argc > 5 ? argv[5] : nullptr;  // optional: features + outcome per position
+    FILE *ff = fout ? fopen(fout, "wb") : nullptr;
     for (int m = 0; m < 512; m++) { WINM[m] = false; for (auto &l : LN) if ((m >> l[0] & 1) && (m >> l[1] & 1) && (m >> l[2] & 1)) WINM[m] = true; }
     for (int m = 0; m < 512; m++) { WC[m] = 0; for (int c = 0; c < 9; c++) if (!((m >> c) & 1) && WINM[m | (1 << c)]) WC[m] |= 1 << c; }
     for (int i = 1; i < TBL; i++) { INV[i] = 1.0f / i; ISQ[i] = 1.0f / sqrtf((float)i); SQLN[i] = sqrtf(logf((float)i)); }
@@ -18,6 +20,7 @@ int main(int argc, char **argv) {
     for (int gi = 0; gi < games; gi++) {
         St st; st.init();
         vector<array<int, 3>> seen;
+        vector<array<float, NF>> feats;
         for (int g = 0; g < 9; g++) seen.push_back({g, 0, 0});
         int nrand = 2 + gen() % 5, ply = 0;
         while (st.winner < 0) {
@@ -25,9 +28,14 @@ int main(int argc, char **argv) {
             if (ply < nrand) { int n = st.moves(mv); m = mv[gen() % n]; }
             else { long long its; m = mcts(st, ms, steady_clock::now(), its); }
             st.play(m);
+            if (ff && ply >= nrand && st.winner < 0) { array<float, NF> f; features(st, f.data()); feats.push_back(f); }
             int g = m / 9;
             seen.push_back({g, st.b[0][g], st.b[1][g]});
             ply++;
+        }
+        if (ff) {
+            float y = st.winner == 0 ? 1.0f : st.winner == 1 ? 0.0f : 0.5f;
+            for (auto &f : feats) { fwrite(f.data(), sizeof(float), NF, ff); fwrite(&y, sizeof(float), 1, ff); }
         }
         for (auto &e : seen) {
             int g = e[0], o = (st.mw[0] >> g & 1) ? 0 : (st.mw[1] >> g & 1) ? 1 : 2;
@@ -40,4 +48,5 @@ int main(int argc, char **argv) {
         }
     }
     FILE *f = fopen(out, "wb"); fwrite(cnt, sizeof(cnt), 1, f); fclose(f);
+    if (ff) fclose(ff);
 }
