@@ -8,7 +8,7 @@ using namespace std::chrono;
 
 static bool WINM[512];
 int SOLVER = 1;
-int ROLL = 1, ROLLP = 100; double UCTC = 0.4, TSC = 1;
+int ROLL = 1, ROLLP = 100; double UCTC = 0.368, TSC = 1;
 static inline uint32_t rng() { static uint32_t s = 88172645u; s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
 
 struct St {
@@ -113,7 +113,7 @@ int rollout(St s) {
 }
 
 // ---- static evaluation (EVAL=1 replaces the rollout)
-int EVAL = 1; float EK = 5.0f, EK2 = 1.0f, ED = 2.0f, EW1 = 1.0f, EW2 = 4.0f, ETURN = 0.0f, EB = 0.0f, EF = 0.0f, ET = 0.0f;
+int EVAL = 1; float EK = 4.768f, EK2 = 1.81f, ED = 2.0f, EW1 = 1.0f, EW2 = 4.0f, ETURN = -0.709f, EB = 0.516f, EF = 0.433f, ET = 0.93f;
 static float PB[1 << 18];  // estimated chance that player 0 wins a small board, index b0<<9|b1
 static const int LNS[8][3] = {{0,1,2},{3,4,5},{6,7,8},{0,3,6},{1,4,7},{2,5,8},{0,4,8},{2,4,6}};
 void initEval() {
@@ -259,7 +259,7 @@ float evaluate(const St &s) {
     return 1.0f / (1.0f + expf(-x));
 }
 
-float IMB = 0.5f;
+float IMB = 0.659f;
 int R = 0; bool haveTree = false; int REUSE = 1;
 void advance(int m) {  // move the root down the tree after a move is played
     if (!haveTree) return;
