@@ -171,7 +171,7 @@ float evaluate(const St &s) {
     return 1.0f / (1.0f + expf(-x));
 }
 
-float IMB = 0;
+float IMB = 0.5f;
 int R = 0; bool haveTree = false; int REUSE = 1;
 void advance(int m) {  // move the root down the tree after a move is played
     if (!haveTree) return;
