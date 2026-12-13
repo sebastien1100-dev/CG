@@ -137,6 +137,40 @@ void initEval() {
         PB[b0 << 9 | b1] = v;
     }
 }
+// learned table: chance to win a small board, one value per canonical non-terminal state (base-3 index,
+// minimum over the 8 symmetries), in increasing order, 2 base-64 chars each; empty = use the formula
+static const char *PBT = "";
+int LEARN = 1;
+void loadLearned() {
+    if (!LEARN || !*PBT) return;
+    static const char *AL = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz+/";
+    int dec[128]; for (int i = 0; i < 64; i++) dec[(int)AL[i]] = i;
+    int perm[8][9];
+    for (int k = 0; k < 8; k++) for (int c = 0; c < 9; c++) {
+        int r = c / 3, q = c % 3;
+        for (int t = 0; t < k % 4; t++) { int nr = q, nq = 2 - r; r = nr; q = nq; }
+        if (k >= 4) q = 2 - q;
+        perm[k][c] = r * 3 + q;
+    }
+    static const int P3[9] = {1, 3, 9, 27, 81, 243, 729, 2187, 6561};
+    auto idx = [&](int b0, int b1, int k) { int v = 0; for (int c = 0; c < 9; c++) v += P3[perm[k][c]] * ((b0 >> c & 1) ? 1 : (b1 >> c & 1) ? 2 : 0); return v; };
+    auto nonterm = [&](int b0, int b1) { return !(b0 & b1) && !WINM[b0] && !WINM[b1] && (b0 | b1) != 511; };
+    static int rankOf[19683]; static float val[19683];
+    // canonical states in increasing index order
+    int nk = 0;
+    for (int i = 0; i < 19683; i++) {
+        int b0 = 0, b1 = 0, x = i;
+        for (int c = 0; c < 9; c++) { int d = x % 3; x /= 3; if (d == 1) b0 |= 1 << c; else if (d == 2) b1 |= 1 << c; }
+        if (!nonterm(b0, b1)) continue;
+        int mn = i; for (int k = 0; k < 8; k++) mn = min(mn, idx(b0, b1, k));
+        if (mn == i) { rankOf[i] = nk; val[nk] = (dec[(int)PBT[2 * nk]] * 64 + dec[(int)PBT[2 * nk + 1]]) / 4095.0f; nk++; }
+    }
+    for (int b0 = 0; b0 < 512; b0++) for (int b1 = 0; b1 < 512; b1++) {
+        if (!nonterm(b0, b1)) continue;
+        int mn = 1 << 30; for (int k = 0; k < 8; k++) mn = min(mn, idx(b0, b1, k));
+        PB[b0 << 9 | b1] = val[rankOf[mn]];
+    }
+}
 float PBx(int b0, int b1, int p) {  // chance player p wins this small board
     return p == 0 ? PB[b0 << 9 | b1] : PB[b1 << 9 | b0];
 }
@@ -312,7 +346,9 @@ int main() {
     if (getenv("U_IMB")) IMB = atof(getenv("U_IMB"));
     if (getenv("U_EB")) EB = atof(getenv("U_EB"));
     if (getenv("U_EF")) EF = atof(getenv("U_EF"));
+    if (getenv("U_LEARN")) LEARN = atoi(getenv("U_LEARN"));
     initEval();
+    loadLearned();
     St st; st.init();
     int turnNo = 0; bool ultimate = false;
     while (true) {
