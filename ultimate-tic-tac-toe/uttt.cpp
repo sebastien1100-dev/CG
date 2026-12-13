@@ -1,6 +1,8 @@
 // Ultimate Tic-Tac-Toe: perfect minimax on a single 3x3 grid (Wood), UCT MCTS on the full game.
 #pragma GCC optimize("O3,inline")
 #include <bits/stdc++.h>
+#include <immintrin.h>
+#pragma GCC target("popcnt,lzcnt,bmi,bmi2")
 using namespace std;
 using namespace std::chrono;
 
@@ -52,7 +54,7 @@ int pn;
 
 static uint16_t WC[512];
 static const int TBL = 1 << 20; static float INV[TBL], ISQ[TBL], SQLN[TBL];  // cells c (not in mask) such that mask | 1<<c is a win
-static inline int selectBit(uint32_t m, int k) { while (k--) m &= m - 1; return __builtin_ctz(m); }
+static inline int selectBit(uint32_t m, int k) { return __builtin_ctz(_pdep_u32(1u << k, m)); }
 int FAST = 1;
 int rolloutSlow(St s) {
     uint8_t mv[81];
