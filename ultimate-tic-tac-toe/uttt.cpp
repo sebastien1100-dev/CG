@@ -111,6 +111,54 @@ int rollout(St s) {
     return s.winner;
 }
 
+// ---- static evaluation (EVAL=1 replaces the rollout)
+int EVAL = 0; float EK = 4.0f, EK2 = 1.0f, ED = 2.0f, EW1 = 1.0f, EW2 = 4.0f, ETURN = 0.0f;
+static float PB[1 << 18];  // estimated chance that player 0 wins a small board, index b0<<9|b1
+static const int LNS[8][3] = {{0,1,2},{3,4,5},{6,7,8},{0,3,6},{1,4,7},{2,5,8},{0,4,8},{2,4,6}};
+void initEval() {
+    for (int b0 = 0; b0 < 512; b0++) for (int b1 = 0; b1 < 512; b1++) {
+        float v;
+        if (b0 & b1) v = 0;
+        else if (WINM[b0]) v = 1; else if (WINM[b1]) v = 0;
+        else {
+            float f[2] = {0, 0};
+            for (int p = 0; p < 2; p++) {
+                int me = p ? b1 : b0, op = p ? b0 : b1;
+                for (auto &l : LNS) {
+                    int lm = (1 << l[0]) | (1 << l[1]) | (1 << l[2]);
+                    if (op & lm) continue;
+                    int c = __builtin_popcount(me & lm);
+                    f[p] += c == 0 ? 1.0f : c == 1 ? 1.0f + EW1 : 1.0f + EW1 + EW2;
+                }
+            }
+            v = (f[0] + f[1]) > 0 ? f[0] / (f[0] + f[1] + ED) : 0;
+        }
+        PB[b0 << 9 | b1] = v;
+    }
+}
+float PBx(int b0, int b1, int p) {  // chance player p wins this small board
+    return p == 0 ? PB[b0 << 9 | b1] : PB[b1 << 9 | b0];
+}
+// value in [0,1] for player 0
+float evaluate(const St &s) {
+    float P[2][9];
+    float sum0 = 0, sum1 = 0;
+    for (int g = 0; g < 9; g++) {
+        if ((s.mw[0] >> g) & 1) { P[0][g] = 1; P[1][g] = 0; }
+        else if ((s.mw[1] >> g) & 1) { P[0][g] = 0; P[1][g] = 1; }
+        else if ((s.closed >> g) & 1) { P[0][g] = P[1][g] = 0; }
+        else { P[0][g] = PBx(s.b[0][g], s.b[1][g], 0); P[1][g] = PBx(s.b[0][g], s.b[1][g], 1); }
+        sum0 += P[0][g]; sum1 += P[1][g];
+    }
+    float nl0 = 1, nl1 = 1;
+    for (auto &l : LNS) {
+        nl0 *= 1 - P[0][l[0]] * P[0][l[1]] * P[0][l[2]];
+        nl1 *= 1 - P[1][l[0]] * P[1][l[1]] * P[1][l[2]];
+    }
+    float x = EK * ((1 - nl0) - (1 - nl1)) + EK2 * (sum0 - sum1) / 9 + (s.turn == 0 ? ETURN : -ETURN);
+    return 1.0f / (1.0f + expf(-x));
+}
+
 int R = 0; bool haveTree = false; int REUSE = 1;
 void advance(int m) {  // move the root down the tree after a move is played
     if (!haveTree) return;
@@ -176,7 +224,10 @@ int mcts(const St &root, double ms, steady_clock::time_point t0, long long &its)
                 if (x == R) break;
             }
         }
-        int w = s.winner >= 0 ? s.winner : rollout(s);
+        float v0;  // reward for player 0
+        if (s.winner >= 0) v0 = s.winner == 0 ? 1.0f : s.winner == 1 ? 0.0f : 0.5f;
+        else if (EVAL) v0 = evaluate(s);
+        else { int w = rollout(s); v0 = w == 0 ? 1.0f : w == 1 ? 0.0f : 0.5f; }
         // backprop: node's move was made by player (turn before move)
         for (int x = cur; x >= 0; x = pool[x].parent) {
             pool[x].n++;
@@ -189,7 +240,7 @@ int mcts(const St &root, double ms, steady_clock::time_point t0, long long &its)
         int x = cur;
         for (int d = depth; d > 0; d--, x = pool[x].parent) {
             int mover = (root.turn + d - 1) & 1;
-            pool[x].w += w == 2 ? 0.5f : (w == mover ? 1.0f : 0.0f);
+            pool[x].w += mover == 0 ? v0 : 1.0f - v0;
         }
     }
     int best = -1, bn = -1;
@@ -223,6 +274,14 @@ int main() {
     if (getenv("U_REUSE")) REUSE = atoi(getenv("U_REUSE"));
     if (getenv("U_TS")) TSC = atof(getenv("U_TS"));
     if (getenv("U_C")) UCTC = atof(getenv("U_C"));
+    if (getenv("U_EVAL")) EVAL = atoi(getenv("U_EVAL"));
+    if (getenv("U_EK")) EK = atof(getenv("U_EK"));
+    if (getenv("U_EK2")) EK2 = atof(getenv("U_EK2"));
+    if (getenv("U_ED")) ED = atof(getenv("U_ED"));
+    if (getenv("U_EW1")) EW1 = atof(getenv("U_EW1"));
+    if (getenv("U_EW2")) EW2 = atof(getenv("U_EW2"));
+    if (getenv("U_ETURN")) ETURN = atof(getenv("U_ETURN"));
+    initEval();
     St st; st.init();
     int turnNo = 0; bool ultimate = false;
     while (true) {
