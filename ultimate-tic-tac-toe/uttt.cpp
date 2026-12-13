@@ -216,7 +216,64 @@ void features(const St &s, float *f) {
     f[8] = (P[0][1] + P[0][3] + P[0][5] + P[0][7] - P[1][1] - P[1][3] - P[1][5] - P[1][7]) / 4;
     f[9] = (two0 - two1) / 8;
 }
+// ---- small value network: input from the side to move's point of view, output = its chance to win
+const int NI = 196, NH = 32;
+static float W1[NI][NH], B1[NH], W2[NH], B2;
+static const char *NNW = "";
+int NN = 1;
+void loadNN() {
+    if (!*NNW) { NN = 0; return; }
+    static const char *AL = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz+/";
+    int dec[128]; for (int i = 0; i < 64; i++) dec[(int)AL[i]] = i;
+    const char *p = NNW;
+    auto rd = [&]() { int v = dec[(int)p[0]] << 12 | dec[(int)p[1]] << 6 | dec[(int)p[2]]; p += 3; return (v - (1 << 17)) / 4096.0f; };
+    for (int i = 0; i < NI; i++) for (int j = 0; j < NH; j++) W1[i][j] = rd();
+    for (int j = 0; j < NH; j++) B1[j] = rd();
+    for (int j = 0; j < NH; j++) W2[j] = rd();
+    B2 = rd();
+}
+// sparse cell inputs (indices) + 34 dense inputs at offset 162
+void nnInput(const St &s, int *sp, int &ns, float *dn) {
+    int me = s.turn, op = me ^ 1;
+    ns = 0;
+    for (int g = 0; g < 9; g++) {
+        for (uint16_t m = s.b[me][g]; m; m &= m - 1) sp[ns++] = g * 9 + __builtin_ctz(m);
+        for (uint16_t m = s.b[op][g]; m; m &= m - 1) sp[ns++] = 81 + g * 9 + __builtin_ctz(m);
+    }
+    float Pm[9], Po[9], sm = 0, so = 0;
+    for (int g = 0; g < 9; g++) {
+        if ((s.mw[me] >> g) & 1) { Pm[g] = 1; Po[g] = 0; }
+        else if ((s.mw[op] >> g) & 1) { Pm[g] = 0; Po[g] = 1; }
+        else if ((s.closed >> g) & 1) { Pm[g] = Po[g] = 0; }
+        else { Pm[g] = PB[s.b[me][g] << 9 | s.b[op][g]]; Po[g] = PB[s.b[op][g] << 9 | s.b[me][g]]; }
+        sm += Pm[g]; so += Po[g];
+        dn[g] = Pm[g]; dn[9 + g] = Po[g]; dn[18 + g] = 0;
+    }
+    bool freeMove = !(s.next >= 0 && !((s.closed >> s.next) & 1));
+    if (!freeMove) dn[18 + s.next] = 1;
+    dn[27] = freeMove ? 1 : 0;
+    float nm = 1, no = 1, tm = 0, to = 0;
+    for (auto &l : LNS) {
+        float a = Pm[l[0]], b = Pm[l[1]], c = Pm[l[2]], x = Po[l[0]], y = Po[l[1]], z = Po[l[2]];
+        nm *= 1 - a * b * c; no *= 1 - x * y * z;
+        tm += a * b * (1 - z) + a * c * (1 - y) + b * c * (1 - x);
+        to += x * y * (1 - c) + x * z * (1 - b) + y * z * (1 - a);
+    }
+    dn[28] = 1 - nm; dn[29] = 1 - no; dn[30] = tm / 8; dn[31] = to / 8; dn[32] = sm / 9; dn[33] = so / 9;
+}
+float nnValue(const St &s) {  // for the side to move
+    int sp[81]; int ns; float dn[34];
+    nnInput(s, sp, ns, dn);
+    float h[NH];
+    for (int j = 0; j < NH; j++) h[j] = B1[j];
+    for (int k = 0; k < ns; k++) { const float *w = W1[sp[k]]; for (int j = 0; j < NH; j++) h[j] += w[j]; }
+    for (int d = 0; d < 34; d++) { float x = dn[d]; if (x == 0) continue; const float *w = W1[162 + d]; for (int j = 0; j < NH; j++) h[j] += x * w[j]; }
+    float o = B2;
+    for (int j = 0; j < NH; j++) o += W2[j] * (h[j] > 0 ? h[j] : 0);
+    return 1.0f / (1.0f + expf(-o));
+}
 float evaluate(const St &s) {
+    if (NN) { float v = nnValue(s); return s.turn == 0 ? v : 1 - v; }
     if (LEARNW) {
         float f[NF]; features(s, f);
         float x = 0; for (int i = 0; i < NF; i++) x += W[i] * f[i];
@@ -260,6 +317,7 @@ float evaluate(const St &s) {
 }
 
 float IMB = 0.659f;
+float lastRootQ = 0.5f;
 int R = 0; bool haveTree = false; int REUSE = 1;
 void advance(int m) {  // move the root down the tree after a move is played
     if (!haveTree) return;
@@ -360,8 +418,8 @@ int mcts(const St &root, double ms, steady_clock::time_point t0, long long &its)
         }
     }
     int best = -1, bn = -1;
-    for (int i = 0; i < pool[R].nch; i++) { Node &ch = pool[pool[R].first + i]; if (SOLVER && ch.pr > 0) return ch.move; }
-    for (int i = 0; i < pool[R].nch; i++) { Node &ch = pool[pool[R].first + i]; int sc = (SOLVER && ch.pr < 0) ? -1 : ch.n; if (sc > bn) { bn = sc; best = ch.move; } }
+    for (int i = 0; i < pool[R].nch; i++) { Node &ch = pool[pool[R].first + i]; if (SOLVER && ch.pr > 0) { lastRootQ = 1; return ch.move; } }
+    for (int i = 0; i < pool[R].nch; i++) { Node &ch = pool[pool[R].first + i]; int sc = (SOLVER && ch.pr < 0) ? -1 : ch.n; if (sc > bn) { bn = sc; best = ch.move; lastRootQ = ch.n ? ch.w / ch.n : 0.5f; } }
     return best;
 }
 
@@ -404,8 +462,10 @@ int main() {
     if (getenv("U_LEARNW")) LEARNW = atoi(getenv("U_LEARNW"));
     if (getenv("U_WS")) WS = atof(getenv("U_WS"));
     if (getenv("U_LEARN")) LEARN = atoi(getenv("U_LEARN"));
+    if (getenv("U_NN")) NN = atoi(getenv("U_NN"));
     initEval();
     loadLearned();
+    loadNN();
     St st; st.init();
     int turnNo = 0; bool ultimate = false;
     while (true) {
