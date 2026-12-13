@@ -47,6 +47,7 @@ struct Node {
     uint8_t move;
     float w; int n;   // w from the perspective of the player who made `move`
     int8_t pr;        // solver: 1 proven win / -1 proven loss for the player who made `move`
+    float mm;         // implicit minimax value for the player who made `move`
 };
 static const int MAXN = 3000000;
 static Node pool[MAXN];
@@ -170,6 +171,7 @@ float evaluate(const St &s) {
     return 1.0f / (1.0f + expf(-x));
 }
 
+float IMB = 0;
 int R = 0; bool haveTree = false; int REUSE = 1;
 void advance(int m) {  // move the root down the tree after a move is played
     if (!haveTree) return;
@@ -201,7 +203,9 @@ int mcts(const St &root, double ms, steady_clock::time_point t0, long long &its)
                     continue;
                 }
                 if (ch.n == 0) { best = nd.first + i; break; }
-                float v = ch.n < TBL ? ch.w * INV[ch.n] + cl * ISQ[ch.n] : ch.w / ch.n + cl / sqrtf((float)ch.n);
+                float q = ch.n < TBL ? ch.w * INV[ch.n] : ch.w / ch.n;
+                if (IMB > 0) q = (1 - IMB) * q + IMB * ch.mm;
+                float v = q + (ch.n < TBL ? cl * ISQ[ch.n] : cl / sqrtf((float)ch.n));
                 if (v > bv) { bv = v; best = nd.first + i; }
             }
             cur = best;
@@ -252,6 +256,19 @@ int mcts(const St &root, double ms, steady_clock::time_point t0, long long &its)
         for (int d = depth; d > 0; d--, x = pool[x].parent) {
             int mover = (root.turn + d - 1) & 1;
             pool[x].w += mover == 0 ? v0 : 1.0f - v0;
+            if (IMB > 0) {
+                Node &nx = pool[x];
+                if (nx.nch == 0 || x == cur) nx.mm = mover == 0 ? v0 : 1.0f - v0;
+                else {
+                    float bm = -1;
+                    for (int i = 0; i < nx.nch; i++) {
+                        Node &c = pool[nx.first + i];
+                        float cv = c.pr > 0 ? 1.0f : c.pr < 0 ? 0.0f : c.n > 0 ? c.mm : -1;
+                        if (cv > bm) bm = cv;
+                    }
+                    if (bm >= 0) nx.mm = 1 - bm;
+                }
+            }
         }
     }
     int best = -1, bn = -1;
@@ -292,6 +309,7 @@ int main() {
     if (getenv("U_EW1")) EW1 = atof(getenv("U_EW1"));
     if (getenv("U_EW2")) EW2 = atof(getenv("U_EW2"));
     if (getenv("U_ETURN")) ETURN = atof(getenv("U_ETURN"));
+    if (getenv("U_IMB")) IMB = atof(getenv("U_IMB"));
     if (getenv("U_EB")) EB = atof(getenv("U_EB"));
     if (getenv("U_EF")) EF = atof(getenv("U_EF"));
     initEval();
