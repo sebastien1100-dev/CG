@@ -12,11 +12,11 @@ bool SHIELDMODEL = true;
 int GA_POP = 16;
 double INTER = 1;
 bool HSEED = true, MSEED = false;
-double ROBUST = 0.3, HOFF = 0;
+double ROBUST = 0.084, HOFF = 0;
 int STK = 0; double STKR = 1.0;
 double BMODEL = 0; int STKM = 0;
 int urgPod = -1; bool URGSEL = false;
-bool OSR2 = false; bool OSRCH = true; double OSW = 0.3, OSF = 0.25;
+bool OSR2 = false; bool OSRCH = true; double OSW = 0.441, OSF = 0.035;
 bool ADAPT = false; double W3[3] = {0.7, 0.3, 0.0}; double errM[3] = {250, 300, 350}; double AFLOOR = 0.3, AEMA = 0.1, ATEMP = 40, ACLR = 1100;
 int ASK = 0; double ASW = 3; bool assistOn = false;
 bool DRIFT3 = false;
@@ -221,9 +221,9 @@ double orRot[DEPTH]; int orThr[DEPTH]; bool orPlanned = false;
 
 int racerIdx, oppRacerIdx;
 double HYST = 1500;
-double URG = 45, URGW = 3;
+double URG = 37.086, URGW = 1.898;
 bool USEOPP = false;
-double P[8] = {10, 3, 1.0, 2, 3, 0.05, 1, 0};
+double P[8] = {8.148, 3.176, 1.441, 1.672, 2.112, 0.067, 1, 0};
 State cur;
 int turnNo = 0;
 
