@@ -4,7 +4,7 @@
 Usage: referee.py SEED "cmd bot A" "cmd bot B" [-v]
 Prints: winner index (0/1, or -1 for draw) and turns.
 """
-import math, random, subprocess, sys
+import math, os, random, subprocess, sys
 
 R_CP = 600
 R_POD = 400
@@ -73,6 +73,7 @@ def main():
     seed = int(sys.argv[1])
     cmds = [sys.argv[2], sys.argv[3]]
     verbose = "-v" in sys.argv
+    global SOLO; SOLO = os.environ.get("SOLO") == "1"
     rng = random.Random(seed)
     cps = gen_map(rng)
     laps = 3
@@ -153,7 +154,7 @@ def main():
             for i in range(4):
                 a = pods[i]
                 for j in range(i + 1, 4):
-                    if last == (i, j):
+                    if last == (i, j) or (SOLO and j >= 2):
                         continue
                     b = pods[j]
                     ct = col_time(a.x - b.x, a.y - b.y, a.vx - b.vx, a.vy - b.vy, 640000.0, lim)
@@ -191,6 +192,7 @@ def main():
             break
         for pl in range(2):
             timeout[pl] -= 1
+        if SOLO: timeout[1] = 100
         if timeout[0] <= 0 and timeout[1] <= 0:
             winner = -1
             break

@@ -20,6 +20,7 @@ bool OSR2 = false; bool OSRCH = true; double OSW = 0.441, OSF = 0.035;
 bool ADAPT = false; double W3[3] = {0.7, 0.3, 0.0}; double errM[3] = {250, 300, 350}; double AFLOOR = 0.3, AEMA = 0.1, ATEMP = 40, ACLR = 1100;
 int ASK = 0; double ASW = 3; bool assistOn = false;
 bool DRIFT3 = false;
+bool FINFIX = true;
 bool CONT = true; double FINB = 100000;
 bool URGSUM = false;
 bool ORACE = true;
@@ -383,7 +384,11 @@ double simulate1(const Sol &sol, bool mine) {
         }
         movePods(s);
         if (INTER > 0 && mine) acc += INTER * (progress(s.p[racerIdx]) - progress(s.p[2 + oppRacerIdx]));
-        if (s.p[0].passed >= totalCps || s.p[1].passed >= totalCps || s.p[2].passed >= totalCps || s.p[3].passed >= totalCps) break;
+        if (s.p[0].passed >= totalCps || s.p[1].passed >= totalCps || s.p[2].passed >= totalCps || s.p[3].passed >= totalCps) {
+            // race over: the final standing holds for the rest of the horizon (else finishing early loses reward)
+            if (INTER > 0 && mine && FINFIX) acc += INTER * (DEPTH - 1 - d) * (progress(s.p[racerIdx]) - progress(s.p[2 + oppRacerIdx]));
+            break;
+        }
     }
     double base = evaluate(s, mine) + acc;
     if (EXT > 0 && mine) {
@@ -610,6 +615,7 @@ int main() {
     if (getenv("CG_MSEED")) MSEED = true;
     if (getenv("CG_NOHSEED")) HSEED = false;
     if (getenv("CG_INTER")) INTER = atof(getenv("CG_INTER"));
+    if (getenv("CG_NOFINFIX")) FINFIX = false;
     if (getenv("CG_POP")) GA_POP = atoi(getenv("CG_POP"));
     if (getenv("CG_HRLEAD")) HR_LEAD = atof(getenv("CG_HRLEAD"));
     if (getenv("CG_HRANG")) HR_ANG = atof(getenv("CG_HRANG"));
