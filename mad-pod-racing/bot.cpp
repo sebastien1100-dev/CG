@@ -10,7 +10,7 @@ static const int SHIELD = -1, BOOSTV = -2;
 int MAXT = 200;
 bool SHIELDMODEL = true;
 int GA_POP = 16;
-double INTER = 1;
+double INTER = 0;
 bool HSEED = true, MSEED = false;
 double ROBUST = 0.084, HOFF = 0;
 int STK = 0; double STKR = 1.0;
