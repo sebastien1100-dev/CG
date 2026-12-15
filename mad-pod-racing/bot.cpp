@@ -20,6 +20,7 @@ bool OSR2 = false; bool OSRCH = true; double OSW = 0.441, OSF = 0.035;
 bool ADAPT = false; double W3[3] = {0.7, 0.3, 0.0}; double errM[3] = {250, 300, 350}; double AFLOOR = 0.3, AEMA = 0.1, ATEMP = 40, ACLR = 1100;
 int ASK = 0; double ASW = 3; bool assistOn = false;
 bool DRIFT3 = false;
+int ICPT = 0; double IC_SPD = 550, IC_MARG = 1; double icx = 0, icy = 0; bool icOn = false;
 bool FINFIX = true;
 bool CONT = true; double FINB = 100000;
 bool URGSUM = false;
@@ -292,6 +293,7 @@ double evaluate(const State &s, bool mine) {
             score -= fabs(normAng(want - hunter.ang)) * P[3];
             score += min(4000.0, dist(ob.x, ob.y, cpx[racer.ncp], cpy[racer.ncp])) * ASW;
         } else {
+        if (mine && icOn) { gx = icx; gy = icy; }
         double dh = dist(hunter.x, hunter.y, gx, gy);
         score -= dh * P[2];
         // face opponent racer
@@ -494,6 +496,24 @@ static void shiftSol(Sol &s) {
     }
 }
 
+// interception point: where on the enemy racer's predicted path our blocker can arrive first
+static void computeIntercept() {
+    icOn = false;
+    if (!ICPT) return;
+    Pod r = cur.p[2 + oppRacerIdx];
+    const Pod &h = cur.p[1 - racerIdx];
+    int bst = 0;
+    for (int t = 1; t <= 40; t++) {
+        double rot; int thr; heurMove(r, rot, thr);
+        applyMove(r, rot, thr, bst);
+        r.x += r.vx; r.y += r.vy;
+        if ((r.x - cpx[r.ncp]) * (r.x - cpx[r.ncp]) + (r.y - cpy[r.ncp]) * (r.y - cpy[r.ncp]) < 600.0 * 600.0) r.ncp = (r.ncp + 1) % ncpN;
+        r.x = round(r.x); r.y = round(r.y); r.vx = trunc(r.vx * 0.85); r.vy = trunc(r.vy * 0.85);
+        double d = dist(h.x, h.y, r.x, r.y);
+        if (d / IC_SPD + IC_MARG <= t) { icx = r.x; icy = r.y; icOn = true; return; }
+    }
+}
+
 static Sol heuristicSol(bool mine) {
     // build a heuristic solution by simulating heuristic racer for both pods
     Sol so;
@@ -616,6 +636,9 @@ int main() {
     if (getenv("CG_NOHSEED")) HSEED = false;
     if (getenv("CG_INTER")) INTER = atof(getenv("CG_INTER"));
     if (getenv("CG_NOFINFIX")) FINFIX = false;
+    if (getenv("CG_ICPT")) ICPT = atoi(getenv("CG_ICPT"));
+    if (getenv("CG_ICSPD")) IC_SPD = atof(getenv("CG_ICSPD"));
+    if (getenv("CG_ICMARG")) IC_MARG = atof(getenv("CG_ICMARG"));
     if (getenv("CG_POP")) GA_POP = atoi(getenv("CG_POP"));
     if (getenv("CG_HRLEAD")) HR_LEAD = atof(getenv("CG_HRLEAD"));
     if (getenv("CG_HRANG")) HR_ANG = atof(getenv("CG_HRANG"));
@@ -711,6 +734,7 @@ int main() {
             }
         }
 
+        computeIntercept();
         double total = (turnNo == 0 ? 600 : 42) * timeScale;
         int it1 = 0, it2 = 0;
         bool useOpp = OSRCH || USEOPP || getenv("CG_OPP") != nullptr || P[7] > 0;
