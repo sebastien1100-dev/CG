@@ -28,7 +28,7 @@ bool ORACE = true;
 int OR_IT = 200;
 double OR_ANG = 50;
 bool FULLDBG = false;
-double HR_LEAD = 5, HR_ANG = 60, HR_PRE = 3;
+double HR_LEAD = 5, HR_ANG = 60, HR_PRE = 3, HR_PR = 550;
 bool HR_COS = false;
 double HMT = 0.7, HM_SW = 3000, HM_PARK = 0, HM_LEAD = 4;  // thrust factor of the predicted opponent blocker  // max thrust (200 in Legend, 100 below)
 
@@ -164,7 +164,7 @@ static inline void heurMove(const Pod &p, double &rot, int &thr) {
     if (HR_PRE > 0) {
         // early turn: when the pod will drift into the checkpoint, aim at the next one
         double fx = p.x + p.vx * HR_PRE, fy = p.y + p.vy * HR_PRE;
-        if ((fx - cpx[c]) * (fx - cpx[c]) + (fy - cpy[c]) * (fy - cpy[c]) < 550.0 * 550.0) {
+        if ((fx - cpx[c]) * (fx - cpx[c]) + (fy - cpy[c]) * (fy - cpy[c]) < HR_PR * HR_PR) {
             int c2 = (c + 1) % ncpN;
             tx = cpx[c2] - HR_LEAD * p.vx; ty = cpy[c2] - HR_LEAD * p.vy;
         }
@@ -178,8 +178,28 @@ static inline void heurMove(const Pod &p, double &rot, int &thr) {
 }
 
 // heuristic hunter (opponent blocker model): go to the target racer's next checkpoint, or ram it
+int HM2 = 0;  // opponent blocker model fitted on real ranked games
 static inline void hunterMove(const State &s, int idx, const Pod &tgt, double &rot, int &thr) {
     const Pod &p = s.p[idx];
+    if (HM2 && idx >= 2) {
+        int c = tgt.ncp;
+        double dT = dist(tgt.x, tgt.y, cpx[c], cpy[c]), dH = dist(p.x, p.y, cpx[c], cpy[c]);
+        double dR = dist(p.x, p.y, tgt.x, tgt.y);
+        double tx, ty, tt;
+        if (dH < dT && dR >= 4000) { tx = cpx[c] + (tgt.x - cpx[c]) * 0.4; ty = cpy[c] + (tgt.y - cpy[c]) * 0.4; tt = 100; }
+        else { double L = dH < dT ? 2 : 4; tx = tgt.x + tgt.vx * L; ty = tgt.y + tgt.vy * L; tt = 180; }
+        tx -= 2 * p.vx; ty -= 2 * p.vy;
+        double want = atan2(ty - p.y, tx - p.x) * 180 / PI;
+        double da = normAng(want - p.ang);
+        rot = max(-18.0, min(18.0, da));
+        if (fabs(da) - fabs(rot) > 60) tt *= 0.5;
+        thr = (int)(tt * MAXT / 200);
+        if (SHIELDMODEL) {
+            double nx = p.x + p.vx - tgt.x - tgt.vx, ny = p.y + p.vy - tgt.y - tgt.vy;
+            if (nx * nx + ny * ny < 600.0 * 600.0 && p.shieldCd == 0) thr = SHIELD;
+        }
+        return;
+    }
     int c = tgt.ncp;
     double tx, ty;
     double dT = dist(tgt.x, tgt.y, cpx[c], cpy[c]), dH = dist(p.x, p.y, cpx[c], cpy[c]);
@@ -639,6 +659,9 @@ int main() {
     if (getenv("CG_ICPT")) ICPT = atoi(getenv("CG_ICPT"));
     if (getenv("CG_ICSPD")) IC_SPD = atof(getenv("CG_ICSPD"));
     if (getenv("CG_ICMARG")) IC_MARG = atof(getenv("CG_ICMARG"));
+    if (getenv("CG_HM2")) HM2 = atoi(getenv("CG_HM2"));
+    if (getenv("CG_HRPRE")) HR_PRE = atof(getenv("CG_HRPRE"));
+    if (getenv("CG_HRPR")) HR_PR = atof(getenv("CG_HRPR"));
     if (getenv("CG_POP")) GA_POP = atoi(getenv("CG_POP"));
     if (getenv("CG_HRLEAD")) HR_LEAD = atof(getenv("CG_HRLEAD"));
     if (getenv("CG_HRANG")) HR_ANG = atof(getenv("CG_HRANG"));
