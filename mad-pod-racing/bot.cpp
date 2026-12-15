@@ -178,7 +178,7 @@ static inline void heurMove(const Pod &p, double &rot, int &thr) {
 }
 
 // heuristic hunter (opponent blocker model): go to the target racer's next checkpoint, or ram it
-int HM2 = 0;  // opponent blocker model fitted on real ranked games
+int HM2 = 1;  // opponent blocker model fitted on real ranked games
 static inline void hunterMove(const State &s, int idx, const Pod &tgt, double &rot, int &thr) {
     const Pod &p = s.p[idx];
     if (HM2 && idx >= 2) {
