@@ -179,9 +179,10 @@ static inline void heurMove(const Pod &p, double &rot, int &thr) {
 
 // heuristic hunter (opponent blocker model): go to the target racer's next checkpoint, or ram it
 int HM2 = 1;  // opponent blocker model fitted on real ranked games
+int HM2ME = 0;  // also seed our own blocker with it
 static inline void hunterMove(const State &s, int idx, const Pod &tgt, double &rot, int &thr) {
     const Pod &p = s.p[idx];
-    if (HM2 && idx >= 2) {
+    if (HM2 && (idx >= 2 || HM2ME)) {
         int c = tgt.ncp;
         double dT = dist(tgt.x, tgt.y, cpx[c], cpy[c]), dH = dist(p.x, p.y, cpx[c], cpy[c]);
         double dR = dist(p.x, p.y, tgt.x, tgt.y);
@@ -662,6 +663,7 @@ int main() {
     if (getenv("CG_HM2")) HM2 = atoi(getenv("CG_HM2"));
     if (getenv("CG_HRPRE")) HR_PRE = atof(getenv("CG_HRPRE"));
     if (getenv("CG_HRPR")) HR_PR = atof(getenv("CG_HRPR"));
+    if (getenv("CG_HM2ME")) HM2ME = atoi(getenv("CG_HM2ME"));
     if (getenv("CG_POP")) GA_POP = atoi(getenv("CG_POP"));
     if (getenv("CG_HRLEAD")) HR_LEAD = atof(getenv("CG_HRLEAD"));
     if (getenv("CG_HRANG")) HR_ANG = atof(getenv("CG_HRANG"));
