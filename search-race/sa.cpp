@@ -56,7 +56,8 @@ int main(int argc, char **argv) {
     int bR[MAXT], bT[MAXT]; memcpy(bR, R, sizeof R); memcpy(bT, T, sizeof T);
     auto t0 = steady_clock::now();
     long it = 0;
-    double T0 = 0.3, T1 = 0.003;
+    double T0 = getenv("SR_T0") ? atof(getenv("SR_T0")) : 0.3, T1 = 0.003;
+    if (getenv("SR_SEED")) for (int k = atoi(getenv("SR_SEED")) * 7919; k > 0; k--) rng();
     int nR[16], nT[16];
     while (true) {
         double el;
