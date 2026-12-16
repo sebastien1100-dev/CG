@@ -12,8 +12,9 @@ def key(cps):
     return h
 rows = []
 for i, line in enumerate(open('maps.txt'), 1):
-    parts = line.split(None, 2)
-    m = [tuple(map(int, t.split())) for t in parts[2].strip().split(';')]
+    import re
+    body = re.split(r' (?:true|false) ', line.strip(), maxsplit=1)[1]
+    m = [tuple(map(int, t.split())) for t in body.split(';')]
     n = len(m)
     race = [m[(k + 1) % n] for k in range(n)]  # input order cpx[0..n-1]
     f = 'sol/%d.txt' % i
