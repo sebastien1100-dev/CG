@@ -9,11 +9,12 @@ static const double G = 3.711;
 int N; double SX[32], SY[32];
 double LX1, LX2, LY;
 double MARG = 20, VY_LIM = 40.3, VX_LIM = 20.3, FA_K = 3, FA_C = 60;
-double TURN_MS = 85, FIRST_MS = 900;
+double TURN_MS = 90, FIRST_MS = 900;
 
 struct St { double x, y, vx, vy; int fuel, rot, pw; };
 static const int L = 160;           // genes (turns) in a plan
-struct Plan { int8_t a[L]; int8_t p[L]; double score; };
+struct Plan { int8_t a[L]; int8_t p[L]; double score; int len = L; };
+int g_lastT = L;
 
 static inline uint32_t rng() { static uint32_t s = 2463534242u; s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
 static inline double rnd01() { return (rng() & 0xFFFFFF) / double(0x1000000); }
@@ -60,6 +61,7 @@ static double evalPlan(St s, const Plan &pl) {
         int g = t < L ? t : L - 1;
         int ta = forceAngle(s, pl.a[g]);
         int r = stepSt(s, ta, pl.p[g], hx);
+        if (r) g_lastT = min(L, t + 1);
         if (r == 2) return -1e6 + s.fuel;
         if (r == 1) {
             double dxp = 0;
@@ -70,8 +72,9 @@ static double evalPlan(St s, const Plan &pl) {
             return s.fuel;
         }
     }
-    return -1e6;
+    g_lastT = L; return -1e6;
 }
+static inline void scorePlan(const St &s, Plan &p) { p.score = evalPlan(s, p); p.len = g_lastT; }
 
 static void randomPlan(Plan &p, const St &s) {
     int a = s.rot, w = s.pw;
@@ -80,8 +83,10 @@ static void randomPlan(Plan &p, const St &s) {
         p.a[i] = a; p.p[i] = w;
     }
 }
+int USE_LEN = 1;
 static void mutate(Plan &p, int from) {
-    int i = from + rng() % (L - from);
+    int hi = USE_LEN ? max(from + 1, min(L, p.len + 1)) : L;
+    int i = from + rng() % (hi - from);
     int len = 1 + rng() % 12;
     int k = rng() % 4;
     for (int j = i; j < min(L, i + len); j++) {
@@ -141,7 +146,7 @@ static Plan search(const St &s, double ms, bool fresh) {
         for (auto &p : pop) { memmove(p.a, p.a + 1, L - 1); memmove(p.p, p.p + 1, L - 1); }
     }
     { int w = rng() % POP; policyPlan(pop[w], s); }
-    for (auto &p : pop) p.score = evalPlan(s, p);
+    for (auto &p : pop) scorePlan(s, p);
     long it = 0;
     while (true) {
         if ((it & 31) == 0 && duration<double, milli>(steady_clock::now() - t0).count() > ms) break;
@@ -156,7 +161,7 @@ static Plan search(const St &s, double ms, bool fresh) {
         }
         int nm = 1 + rng() % 3; for (int k = 0; k < nm; k++) mutate(c, 0);
         if (rnd01() < 0.03) randomPlan(c, s);
-        c.score = evalPlan(s, c);
+        scorePlan(s, c);
         int w = 0; for (int i = 1; i < POP; i++) if (pop[i].score < pop[w].score) w = i;
         if (c.score >= pop[w].score) pop[w] = c;
     }
@@ -169,7 +174,7 @@ static Plan search(const St &s, double ms, bool fresh) {
 // simulated annealing on one plan (window mutations), objective = evalPlan
 static Plan saPolish(const St &s, Plan cur, double ms, double T0) {
     auto t0 = steady_clock::now();
-    cur.score = evalPlan(s, cur); Plan best = cur; long it = 0;
+    scorePlan(s, cur); Plan best = cur; long it = 0;
     while (true) {
         double el = 0;
         if ((it & 63) == 0) { el = duration<double, milli>(steady_clock::now() - t0).count(); if (el > ms) break; }
@@ -177,7 +182,7 @@ static Plan saPolish(const St &s, Plan cur, double ms, double T0) {
         el = duration<double, milli>(steady_clock::now() - t0).count();
         double temp = T0 * pow(0.01, el / ms);
         Plan c = cur; int nm = 1 + rng() % 2; for (int k = 0; k < nm; k++) mutate(c, 0);
-        c.score = evalPlan(s, c);
+        scorePlan(s, c);
         if (c.score >= cur.score || rnd01() < exp((c.score - cur.score) / temp)) { cur = c; if (cur.score > best.score) best = cur; }
     }
     return best;
@@ -197,7 +202,7 @@ Plan kept; bool haveKept = false;
 static Plan decide(const St &s, double ms, bool first) {
     if (MODE == 0) return search(s, ms, first);
     auto t0 = steady_clock::now();
-    if (haveKept && !first) { memmove(kept.a, kept.a + 1, L - 1); memmove(kept.p, kept.p + 1, L - 1); kept.score = evalPlan(s, kept); }
+    if (haveKept && !first) { memmove(kept.a, kept.a + 1, L - 1); memmove(kept.p, kept.p + 1, L - 1); scorePlan(s, kept); }
     bool feas = haveKept && !first && kept.score > 0;
     if (!feas) {
         Plan g = search(s, ms * (first ? GA_FRAC : 0.6), first);
@@ -218,6 +223,7 @@ static Plan decide(const St &s, double ms, bool first) {
 int main(int argc, char **argv) {
     if (getenv("ML_MS")) TURN_MS = FIRST_MS = atof(getenv("ML_MS"));
     if (getenv("ML_FIRST")) FIRST_MS = atof(getenv("ML_FIRST"));
+    if (getenv("ML_LEN")) USE_LEN = atoi(getenv("ML_LEN"));
     if (getenv("ML_MODE")) MODE = atoi(getenv("ML_MODE"));
     if (getenv("ML_GAF")) GA_FRAC = atof(getenv("ML_GAF"));
     if (getenv("ML_SAT0")) SA_T0 = atof(getenv("ML_SAT0"));
