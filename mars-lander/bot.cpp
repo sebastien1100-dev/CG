@@ -7,7 +7,7 @@ using namespace std::chrono;
 
 static const double G = 3.711;
 int N; double SX[32], SY[32];
-double LX1, LX2, LY;
+double LX1, LX2, LY, MAXG;
 double MARG = 20, VY_LIM = 40.3, VX_LIM = 20.3, FA_K = 3, FA_C = 60;
 double TURN_MS = 90, FIRST_MS = 900;
 
@@ -30,6 +30,7 @@ static inline int stepSt(St &s, int ta, int tp, double &hx) {
     double nx = s.x + s.vx + ax * 0.5, ny = s.y + s.vy + ay * 0.5;
     s.vx += ax; s.vy += ay;
     if (nx < 0 || nx >= 7000 || ny >= 3000) { s.x = nx; s.y = ny; return 2; }
+    if (s.y > MAXG && ny > MAXG) { s.x = nx; s.y = ny; return 0; }
     // segment (x,y)-(nx,ny) against ground segments
     double lo = min(s.x, nx), hi = max(s.x, nx);
     for (int i = 0; i + 1 < N; i++) {
@@ -191,6 +192,7 @@ static Plan saPolish(const St &s, Plan cur, double ms, double T0) {
 static void setGround(const vector<pair<int,int>> &pts) {
     N = pts.size();
     for (int i = 0; i < N; i++) { SX[i] = pts[i].first; SY[i] = pts[i].second; }
+    MAXG = 0; for (int i = 0; i < N; i++) MAXG = max(MAXG, SY[i]);
     for (int i = 0; i + 1 < N; i++) if (SY[i] == SY[i + 1] && SX[i + 1] - SX[i] >= 1000) { LX1 = SX[i]; LX2 = SX[i + 1]; LY = SY[i]; }
     for (int a = -90; a <= 90; a++) { SINT[a + 90] = sin(a * M_PI / 180); COST[a + 90] = cos(a * M_PI / 180); }
 }
