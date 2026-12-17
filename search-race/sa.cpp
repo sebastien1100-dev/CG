@@ -24,6 +24,10 @@ int main(int argc, char **argv) {
     double initMs = argc > 3 ? atof(argv[3]) : 45;
     W_ANG = 20;
     if (getenv("SR_WANG")) W_ANG = atof(getenv("SR_WANG"));
+    if (getenv("SR_WNEXT")) W_NEXT = atof(getenv("SR_WNEXT"));
+    if (getenv("SR_NEXTR")) NEXT_R = atof(getenv("SR_NEXTR"));
+    if (getenv("SR_DEPTH")) DEPTH = atoi(getenv("SR_DEPTH"));
+    if (getenv("SR_ISEED")) for (int k = atoi(getenv("SR_ISEED")) * 7919; k > 0; k--) rng();
     ifstream in("maps.txt"); string line, title;
     for (int i = 0; i < idx && getline(in, line); i++) {}
     stringstream ss(line); string ist; ss >> title >> ist; string rest; getline(ss, rest);

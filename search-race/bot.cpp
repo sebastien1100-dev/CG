@@ -59,7 +59,7 @@ static inline void step(Car &c, int rot, int thr, int t0) {
     c.vx = truncd(c.vx * 0.85); c.vy = truncd(c.vy * 0.85);
 }
 
-double W_ANG = 20, W_NEXT = 0, W_VEL = 0;
+double W_ANG = 20, W_NEXT = 0, W_VEL = 0, NEXT_R = 3000;
 static inline double evalCar(const Car &c, int turnEnd) {
     if (c.cur >= TOTAL) return 1e9 - c.fin * 1e5;
     double dx = cpx[c.cur] - c.x, dy = cpy[c.cur] - c.y;
@@ -69,6 +69,12 @@ static inline double evalCar(const Car &c, int turnEnd) {
         double want = atan2(dy, dx) * 180 / PI;
         double da = fabs(fmod(want - c.ang + 540.0, 360.0) - 180);
         s -= W_ANG * da;
+    }
+    if (W_NEXT > 0 && c.cur + 1 < TOTAL && d < NEXT_R) {
+        double nx = cpx[c.cur + 1] - c.x, ny = cpy[c.cur + 1] - c.y;
+        double want2 = atan2(ny, nx) * 180 / PI;
+        double da2 = fabs(fmod(want2 - c.ang + 540.0, 360.0) - 180);
+        s -= W_NEXT * da2 * (1 - d / NEXT_R);
     }
     if (W_VEL != 0 && d > 1) s += W_VEL * (c.vx * dx + c.vy * dy) / d;
     (void)turnEnd;
