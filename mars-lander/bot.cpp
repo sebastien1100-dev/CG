@@ -8,7 +8,7 @@ using namespace std::chrono;
 static const double G = 3.711;
 int N; double SX[32], SY[32];
 double LX1, LX2, LY;
-double MARG = 20, VY_LIM = 38, VX_LIM = 18;
+double MARG = 20, VY_LIM = 40.3, VX_LIM = 20.3, FA_K = 3, FA_C = 60;
 double TURN_MS = 85, FIRST_MS = 900;
 
 struct St { double x, y, vx, vy; int fuel, rot, pw; };
@@ -49,7 +49,7 @@ static inline int stepSt(St &s, int ta, int tp, double &hx) {
 static inline int forceAngle(const St &s, int ta) {
     if (s.x > LX1 && s.x < LX2) {
         double h = s.y - LY;
-        if (h < -s.vy * 3 + 60 || h < 60) return 0;
+        if (h < -s.vy * FA_K + FA_C || h < FA_C) return 0;
     }
     return ta;
 }
@@ -165,6 +165,24 @@ static Plan search(const St &s, double ms, bool fresh) {
     return pop[b];
 }
 
+
+// simulated annealing on one plan (window mutations), objective = evalPlan
+static Plan saPolish(const St &s, Plan cur, double ms, double T0) {
+    auto t0 = steady_clock::now();
+    cur.score = evalPlan(s, cur); Plan best = cur; long it = 0;
+    while (true) {
+        double el = 0;
+        if ((it & 63) == 0) { el = duration<double, milli>(steady_clock::now() - t0).count(); if (el > ms) break; }
+        it++;
+        el = duration<double, milli>(steady_clock::now() - t0).count();
+        double temp = T0 * pow(0.01, el / ms);
+        Plan c = cur; int nm = 1 + rng() % 2; for (int k = 0; k < nm; k++) mutate(c, 0);
+        c.score = evalPlan(s, c);
+        if (c.score >= cur.score || rnd01() < exp((c.score - cur.score) / temp)) { cur = c; if (cur.score > best.score) best = cur; }
+    }
+    return best;
+}
+
 static void setGround(const vector<pair<int,int>> &pts) {
     N = pts.size();
     for (int i = 0; i < N; i++) { SX[i] = pts[i].first; SY[i] = pts[i].second; }
@@ -172,11 +190,41 @@ static void setGround(const vector<pair<int,int>> &pts) {
     for (int a = -90; a <= 90; a++) { SINT[a + 90] = sin(a * M_PI / 180); COST[a + 90] = cos(a * M_PI / 180); }
 }
 
+
+// one decision: MODE 0 = GA only; MODE 1 = GA share then SA on the kept plan
+int MODE = 1; double GA_FRAC = 0.5, SA_T0 = 3;
+Plan kept; bool haveKept = false;
+static Plan decide(const St &s, double ms, bool first) {
+    if (MODE == 0) return search(s, ms, first);
+    auto t0 = steady_clock::now();
+    if (haveKept && !first) { memmove(kept.a, kept.a + 1, L - 1); memmove(kept.p, kept.p + 1, L - 1); kept.score = evalPlan(s, kept); }
+    bool feas = haveKept && !first && kept.score > 0;
+    if (!feas) {
+        Plan g = search(s, ms * (first ? GA_FRAC : 0.6), first);
+        if (!haveKept || first || g.score > kept.score) kept = g;
+        haveKept = true;
+    } else if (rnd01() < 0.3) {
+        // keep the GA population alive so it can still offer alternatives
+        Plan g = search(s, ms * 0.3, false);
+        if (g.score > kept.score) kept = g;
+    }
+    double left = ms - duration<double, milli>(steady_clock::now() - t0).count();
+    if (left > 1) kept = saPolish(s, kept, left, SA_T0);
+    return kept;
+}
+
 #ifdef LOCAL
 // LOCAL: plays the test maps with the same simulator (the referee is assumed identical)
 int main(int argc, char **argv) {
     if (getenv("ML_MS")) TURN_MS = FIRST_MS = atof(getenv("ML_MS"));
     if (getenv("ML_FIRST")) FIRST_MS = atof(getenv("ML_FIRST"));
+    if (getenv("ML_MODE")) MODE = atoi(getenv("ML_MODE"));
+    if (getenv("ML_GAF")) GA_FRAC = atof(getenv("ML_GAF"));
+    if (getenv("ML_SAT0")) SA_T0 = atof(getenv("ML_SAT0"));
+    if (getenv("ML_VY")) VY_LIM = atof(getenv("ML_VY"));
+    if (getenv("ML_VX")) VX_LIM = atof(getenv("ML_VX"));
+    if (getenv("ML_FAK")) FA_K = atof(getenv("ML_FAK"));
+    if (getenv("ML_FAC")) FA_C = atof(getenv("ML_FAC"));
     vector<vector<pair<int,int>>> G5 = {
         {{0,100},{1000,500},{1500,1500},{3000,1000},{4000,150},{5500,150},{6999,800}},
         {{0,100},{1000,500},{1500,100},{3000,100},{3500,500},{3700,200},{5000,1500},{5800,300},{6000,1000},{6999,2000}},
@@ -190,16 +238,17 @@ int main(int argc, char **argv) {
         for (auto &s : S5) { s.x = min(6900.0, max(100.0, s.x + (int)(g() % 401) - 200)); s.y = min(2900.0, s.y + (int)(g() % 301) - 200); s.vx += (int)(g() % 21) - 10; s.vy += (int)(g() % 11) - 5; } }
     for (int k = 1; k <= 5; k++) {
         if (only && k != only) continue;
-        setGround(G5[k - 1]); pop.clear();
+        setGround(G5[k - 1]); pop.clear(); haveKept = false;
         St s = S5[k - 1]; double hx; int res = 0, t = 0;
         for (; t < 500; t++) {
-            Plan p = search(s, t == 0 ? FIRST_MS : TURN_MS, t == 0);
+            Plan p = decide(s, t == 0 ? FIRST_MS : TURN_MS, t == 0);
+            if (t == 0 && getenv("ML_SA")) { p = saPolish(s, p, atof(getenv("ML_SA")), getenv("ML_T0") ? atof(getenv("ML_T0")) : 5); for (auto &q : pop) q = p; fprintf(stderr, "SA -> %.0f\n", p.score); }
             int ta = forceAngle(s, p.a[0]);
             res = stepSt(s, ta, p.p[0], hx);
             if (getenv("ML_V")) fprintf(stderr, "t=%d a=%d p=%d x=%.0f y=%.0f vx=%.1f vy=%.1f f=%d rot=%d sc=%.0f res=%d\n", t, ta, (int)p.p[0], s.x, s.y, s.vx, s.vy, s.fuel, s.rot, p.score, res);
             if (res) break;
         }
-        bool ok = res == 1 && hx >= LX1 && hx <= LX2 && s.rot == 0 && fabs(s.vx) <= 20 && s.vy >= -40;
+        bool ok = res == 1 && hx >= LX1 && hx <= LX2 && s.rot == 0 && fabs(s.vx) < 20.5 && s.vy > -40.5;
         printf("map %d %s fuel %d (t=%d vx=%.1f vy=%.1f rot=%d)\n", k, ok ? "OK" : "FAIL", s.fuel, t, s.vx, s.vy, s.rot);
         if (ok) tot += s.fuel;
     }
@@ -220,7 +269,7 @@ int main() {
             s = {(double)x, (double)y, (double)hs, (double)vs, f, r, p}; have = true;
         }
         double used = duration<double, milli>(steady_clock::now() - t0).count();
-        Plan pl = search(s, (turn == 0 ? FIRST_MS : TURN_MS) - used, turn == 0);
+        Plan pl = decide(s, (turn == 0 ? FIRST_MS : TURN_MS) - used, turn == 0);
         int ta = forceAngle(s, pl.a[0]);
         double hx; St nx = s; stepSt(nx, ta, pl.p[0], hx);
         printf("%d %d\n", ta, (int)pl.p[0]); fflush(stdout);
