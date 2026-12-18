@@ -23,6 +23,25 @@ static uint64_t hashOf(const State &s) {
     h ^= s.pos; h *= 1099511628211ull; return h;
 }
 
+// number of terms of the run S[i], S[i+st], ... equal to v, v+d, v+2d (mod 27) that ends just before the value
+// reaches space (so a loop [. (q suffix letters) d-step ] prints it exactly); each term may be followed by a fixed
+// suffix of q letters (S[i+1..i+q]). Returns the number of terms, 0 if it does not end exactly at the space.
+// po = position of the run letter inside a term (0: letter then suffix, q: prefix then letter)
+static int rampTerms(int i, int d, int q, int lim, int po = 0) {
+    if (i + po >= lim) return 0;
+    int v = val(S[i + po]); if (v == 0) return 0;
+    int stp = 1 + q, t = 0, x = v;
+    while (x != 0) {
+        int j = i + t * stp; if (j + stp > lim) return 0;
+        for (int u = 0; u < stp; u++) {
+            if (u == po) { if (val(S[j + u]) != x) return 0; }
+            else if (S[j + u] != S[i + u]) return 0;
+        }
+        t++; x = ((x + d) % NA + NA) % NA;
+    }
+    return t;
+}
+static int rampLen(int i, int d, int lim) { return rampTerms(i, d, 0, lim); }
 vector<vector<State>> beams;
 vector<unordered_map<uint64_t, int>> seen;
 
@@ -64,14 +83,14 @@ static int setCells(const State &s, vector<pair<int,int>> &want, int endCell, in
 }
 
 static chrono::steady_clock::time_point T0;
-double BUDGET = 150;
+double BUDGET = 1000;
 static bool overTime() { return chrono::duration<double, milli>(chrono::steady_clock::now() - T0).count() > BUDGET; }
 static string solve() {
     beams.assign(n + 1, {}); seen.assign(n + 1, {}); arena.clear();
     arena.push_back({-1, ""});
     State s0; s0.c.fill(0); s0.pos = 0; s0.cost = 0; s0.steps = 0; s0.node = 0;
     s0.h = hashOf(s0); beams[0].push_back(s0); seen[0][s0.h] = 0;
-    int MAXM = 12;
+    int MAXM = 30;
     for (int i = 0; i < n; i++) {
         if (W > 3 && (i & 7) == 0 && overTime()) return "";
         auto &B = beams[i];
@@ -106,6 +125,35 @@ static string solve() {
                     push(i + 1, n2, g, st.node);
                 }
             }
+            // 1b) a run v, v+d, ... ending before the space, each term with an optional fixed suffix: [. suffix d-step]
+            if (rank <= LW) for (int d : {1, -1, 2, -2, 3, -3}) for (int q = 0; q <= 2; q++) for (int po : {0, q}) {
+                if (q == 0 && po) continue; if (q && po == 0 && false) continue;
+                int T = rampTerms(i, d, q, n, po); if (T < 3) continue;
+                int rv = val(S[i + po]);
+                // the other letters of a term, in order
+                vector<int> qv; for (int u = 0; u <= q; u++) if (u != po) qv.push_back(val(S[i + u]));
+                for (int dc = -CR; dc <= CR; dc++) for (int dir = -1; dir <= (q ? 1 : -1); dir += 2) {
+                    int R = ((st.pos + dc) % NC + NC) % NC;
+                    vector<int> qc(q); for (int u = 0; u < q; u++) qc[u] = ((R + dir * (u + 1)) % NC + NC) % NC;
+                    vector<pair<int,int>> want;
+                    for (int u = 0; u < q; u++) if (st.c[qc[u]] != qv[u]) want.push_back({qc[u], qv[u]});
+                    want.push_back({R, rv});
+                    int bd; int pre = setCells(st, want, R, bd);
+                    // body visits the term in order starting at R, ends at R
+                    int body = 0, p = R, qi = 0;
+                    for (int u = 0; u <= q; u++) { int c = u == po ? R : qc[qi++]; body += abs(mvd(p, c)) + 1; p = c; }
+                    body += abs(mvd(p, R)) + abs(d);
+                    State ns = st; ns.pos = R; ns.c[R] = 0; for (int u = 0; u < q; u++) ns.c[qc[u]] = qv[u];
+                    ns.cost += pre + body + 2; ns.steps += pre + T * (body + 1) + 1;
+                    int tgt = i + T * (1 + q);
+                    if (ns.steps > 4000) continue;
+                    { uint64_t h = hashOf(ns); auto it = seen[tgt].find(h); if (it != seen[tgt].end() && beams[tgt][it->second].cost <= ns.cost) continue; }
+                    string f; setCellsDir(st, want, R, bd, &f); f += '['; p = R; qi = 0;
+                    for (int u = 0; u <= q; u++) { int c = u == po ? R : qc[qi++]; emitMove(f, mvd(p, c)); p = c; f += '.'; }
+                    emitMove(f, mvd(p, R)); emitAdj(f, d); f += ']';
+                    push(tgt, ns, f, st.node);
+                }
+            }
             // 2) loops over a repeated pattern
             if (rank <= LW) for (int m = 1; m <= MAXM; m++) {
                 int kmax = reps[m]; if (kmax < 2 || kmax * m < 4) continue;
@@ -113,32 +161,53 @@ static string solve() {
                 if (sub) continue;
                 // distinct letters of the pattern, in order of first use
                 vector<int> letters; for (int j = 0; j < m; j++) { int v = val(S[i + j]); if (find(letters.begin(), letters.end(), v) == letters.end()) letters.push_back(v); }
-                int L = letters.size(); if (L + 1 > NC) continue;
-                vector<int> lidx(m); for (int j = 0; j < m; j++) lidx[j] = find(letters.begin(), letters.end(), val(S[i + j])) - letters.begin();
+                int L = letters.size();
+                // body tokens: a letter (index in letters) or a run to Z/A from a scratch cell (-1 - j : start j, length rl)
+                struct Tok { int l, v, d, len; };
+                vector<Tok> toks; letters.clear(); bool hasRamp = false;
+                for (int j = 0; j < m;) {
+                    int rl = 0, d = 0;
+                    for (int dd : {1, -1, 2, -2}) { if (rl) break; int r = rampLen(i + j, dd, i + m); if (r >= 4) { rl = r; d = dd; } }
+                    if (rl) { toks.push_back({-1, val(S[i + j]), d, rl}); j += rl; hasRamp = true; continue; }
+                    int v = val(S[i + j]); int l = find(letters.begin(), letters.end(), v) - letters.begin();
+                    if (l == (int)letters.size()) letters.push_back(v);
+                    toks.push_back({l, v, 0, 1}); j++;
+                }
+                if (m > 12 && !hasRamp) continue;
+                L = letters.size(); if (L + 2 > NC) continue;
                 vector<int> ks; if (kmax <= 26) ks = {kmax}; else ks = {26};
                 for (int k : ks) {
                     for (int dC = -CR; dC <= CR; dC++) for (int dir = -1; dir <= 1; dir += 2) { int C = ((st.pos + dC) % NC + NC) % NC;
                         // letter cells: C+dir, C+2dir, ...
-                        vector<int> cell(L); for (int l = 0; l < L; l++) cell[l] = ((C + dir * (l + 1)) % NC + NC) % NC;
+                        vector<int> cell(L + 1); for (int l = 0; l <= L; l++) cell[l] = ((C + dir * (l + 1)) % NC + NC) % NC;
+                        int scr = cell[L];
                         // counter: value k with '-' decrement, or 27-k with '+'
                         for (int up = 0; up < 2; up++) {
                             int cv = up ? NA - k : k;
                             vector<pair<int,int>> want;
                             for (int l = 0; l < L; l++) if (st.c[cell[l]] != letters[l]) want.push_back({cell[l], letters[l]});
+                            if (hasRamp && st.c[scr] != 0) want.push_back({scr, 0});
                             want.push_back({C, cv});
                             int bd; int preCost = setCells(st, want, C, bd);
-                            int bodyCost = m + 1, p = C;
-                            for (int j = 0; j < m; j++) { int l = lidx[j]; bodyCost += abs(mvd(p, cell[l])); p = cell[l]; }
-                            bodyCost += abs(mvd(p, C));
+                            int bodyCost = 1, bodySteps = 1, p = C;
+                            for (auto &t : toks) {
+                                if (t.l >= 0) { bodyCost += abs(mvd(p, cell[t.l])) + 1; bodySteps += abs(mvd(p, cell[t.l])) + 1; p = cell[t.l]; }
+                                else { int a = abs(adj(0, t.v)); bodyCost += abs(mvd(p, scr)) + a + 3 + abs(t.d); bodySteps += abs(mvd(p, scr)) + a + 1 + (2 + abs(t.d)) * t.len; p = scr; }
+                            }
+                            bodyCost += abs(mvd(p, C)); bodySteps += abs(mvd(p, C));
                             State ns = st; ns.pos = C; ns.c[C] = 0;
                             for (int l = 0; l < L; l++) ns.c[cell[l]] = letters[l];
-                            ns.cost += preCost + bodyCost + 2; ns.steps += preCost + k * (bodyCost + 2) + 1;
+                            if (hasRamp) ns.c[scr] = 0;
+                            ns.cost += preCost + bodyCost + 2; ns.steps += preCost + k * (bodySteps + 2) + 1;
                             int tgt = i + k * m;
                             if (ns.steps > 4000) continue;
                             { uint64_t h = hashOf(ns); auto it = seen[tgt].find(h); if (it != seen[tgt].end() && beams[tgt][it->second].cost <= ns.cost) continue; }
                             string f; setCellsDir(st, want, C, bd, &f); f += '[';
                             p = C;
-                            for (int j = 0; j < m; j++) { int l = lidx[j]; emitMove(f, mvd(p, cell[l])); p = cell[l]; f += '.'; }
+                            for (auto &t : toks) {
+                                if (t.l >= 0) { emitMove(f, mvd(p, cell[t.l])); p = cell[t.l]; f += '.'; }
+                                else { emitMove(f, mvd(p, scr)); p = scr; emitAdj(f, adj(0, t.v)); f += "[."; emitAdj(f, t.d); f += ']'; }
+                            }
                             emitMove(f, mvd(p, C)); f += up ? '+' : '-'; f += ']';
                             push(tgt, ns, f, st.node);
                         }
