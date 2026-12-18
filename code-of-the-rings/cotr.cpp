@@ -12,7 +12,7 @@ static inline int val(char c) { return c == ' ' ? 0 : c - 'A' + 1; }
 struct Node { int parent; string frag; };
 vector<Node> arena;
 struct State { array<uint8_t, NC> c; int pos, cost, steps, node; uint64_t h; int key; };
-int HOR = 6, WC = 1, WE = 1, PRE = 3;
+int HOR = 6, WC = 1, WE = 1, PRE = 3, UNR = 8;
 
 static inline int mvd(int a, int b) { int d = ((b - a) % NC + NC) % NC; return d <= NC - d ? d : d - NC; }
 static inline int adj(int a, int b) { int d = ((b - a) % NA + NA) % NA; return d <= NA - d ? d : d - NA; }
@@ -186,7 +186,7 @@ static string solve() {
             if (rank <= LW) for (int m = 1; m <= MAXM; m++) {
                 int kmax = reps[m]; if (kmax < 2 || kmax * m < 4) continue;
                 bool sub = false; for (int q = 1; q < m && !sub; q++) if (m % q == 0) { bool ok = true; for (int j = q; j < m && ok; j++) ok = S[i + j] == S[i + j - q]; sub = ok; }
-                if (sub) continue;
+                if (sub && m > UNR) continue;
                 // distinct letters of the pattern, in order of first use
                 vector<int> letters; for (int j = 0; j < m; j++) { int v = val(S[i + j]); if (find(letters.begin(), letters.end(), v) == letters.end()) letters.push_back(v); }
                 int L = letters.size();
@@ -256,6 +256,7 @@ int main() {
     if (getenv("CR_B")) BUDGET = atof(getenv("CR_B"));
     if (getenv("CR_H")) HOR = atoi(getenv("CR_H"));
     if (getenv("CR_PRE")) PRE = atoi(getenv("CR_PRE"));
+    if (getenv("CR_UNR")) UNR = atoi(getenv("CR_UNR"));
     if (getenv("CR_WC")) WC = atoi(getenv("CR_WC"));
     if (getenv("CR_WE")) WE = atoi(getenv("CR_WE"));
     getline(cin, S);
