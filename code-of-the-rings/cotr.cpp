@@ -12,7 +12,7 @@ static inline int val(char c) { return c == ' ' ? 0 : c - 'A' + 1; }
 struct Node { int parent; string frag; };
 vector<Node> arena;
 struct State { array<uint8_t, NC> c; int pos, cost, steps, node; uint64_t h; int key; };
-int HOR = 6, WC = 1, WE = 1, PRE = 3, UNR = 8;
+int HOR = 6, WC = 1, WE = 1, PRE = 3, UNR = 8, LWD = 6;
 
 static inline int mvd(int a, int b) { int d = ((b - a) % NC + NC) % NC; return d <= NC - d ? d : d - NC; }
 static inline int adj(int a, int b) { int d = ((b - a) % NA + NA) % NA; return d <= NA - d ? d : d - NA; }
@@ -257,6 +257,8 @@ int main() {
     if (getenv("CR_H")) HOR = atoi(getenv("CR_H"));
     if (getenv("CR_PRE")) PRE = atoi(getenv("CR_PRE"));
     if (getenv("CR_UNR")) UNR = atoi(getenv("CR_UNR"));
+    if (getenv("CR_LWD")) LWD = atoi(getenv("CR_LWD"));
+    if (getenv("CR_CR")) CR = atoi(getenv("CR_CR"));
     if (getenv("CR_WC")) WC = atoi(getenv("CR_WC"));
     if (getenv("CR_WE")) WE = atoi(getenv("CR_WE"));
     getline(cin, S);
@@ -264,7 +266,7 @@ int main() {
     n = S.size();
     string best;
     for (int w : {3, 8, 30, 80, 200, 500, 1200}) {
-        W = w; LW = getenv("CR_NOLW") ? 0 : max(3, w / 6);
+        W = w; LW = getenv("CR_NOLW") ? 0 : max(3, w / LWD);
         string o = solve(); if (getenv("CR_DBG")) fprintf(stderr, "W=%d len=%zu t=%.0f\n", w, o.size(), chrono::duration<double, milli>(chrono::steady_clock::now() - T0).count());
         if (o.empty() && !best.empty()) break;
         if (best.empty() || (!o.empty() && o.size() < best.size())) best = o;
