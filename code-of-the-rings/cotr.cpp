@@ -11,16 +11,19 @@ static inline int val(char c) { return c == ' ' ? 0 : c - 'A' + 1; }
 
 struct Node { int parent; string frag; };
 vector<Node> arena;
-struct State { array<uint8_t, NC> c; int pos, cost, steps, node; uint64_t h; };
+struct State { array<uint8_t, NC> c; int pos, cost, steps, node; uint64_t h; int key; };
+int HOR = 6, WC = 1, WE = 1, PRE = 3;
 
 static inline int mvd(int a, int b) { int d = ((b - a) % NC + NC) % NC; return d <= NC - d ? d : d - NC; }
 static inline int adj(int a, int b) { int d = ((b - a) % NA + NA) % NA; return d <= NA - d ? d : d - NA; }
 static inline void emitMove(string &s, int d) { if (d > 0) s.append(d, '>'); else s.append(-d, '<'); }
 static inline void emitAdj(string &s, int d) { if (d > 0) s.append(d, '+'); else s.append(-d, '-'); }
+uint64_t ZC[NC][NA], ZP[NC];
+static void initZ() { mt19937_64 g(12345); for (int i = 0; i < NC; i++) { ZP[i] = g(); for (int v = 0; v < NA; v++) ZC[i][v] = g(); } }
 static uint64_t hashOf(const State &s) {
-    uint64_t h = 1469598103934665603ull;
-    for (int i = 0; i < NC; i++) { h ^= s.c[i]; h *= 1099511628211ull; }
-    h ^= s.pos; h *= 1099511628211ull; return h;
+    uint64_t h = ZP[s.pos];
+    for (int i = 0; i < NC; i++) h ^= ZC[i][s.c[i]];
+    return h;
 }
 
 // number of terms of the run S[i], S[i+st], ... equal to v, v+d, v+2d (mod 27) that ends just before the value
@@ -45,9 +48,13 @@ static int rampLen(int i, int d, int lim) { return rampTerms(i, d, 0, lim); }
 vector<vector<State>> beams;
 vector<unordered_map<uint64_t, int>> seen;
 
+static void pushH(int i, State &st, const string &frag, int parentNode);
 static void push(int i, State &st, const string &frag, int parentNode) {
     if (st.steps > 4000) return;
     st.h = hashOf(st);
+    pushH(i, st, frag, parentNode);
+}
+static void pushH(int i, State &st, const string &frag, int parentNode) {
     auto &mp = seen[i];
     auto it = mp.find(st.h);
     if (it != mp.end()) {
@@ -95,7 +102,22 @@ static string solve() {
         if (W > 3 && (i & 7) == 0 && overTime()) return "";
         auto &B = beams[i];
         if (B.empty()) continue;
-        sort(B.begin(), B.end(), [](const State &a, const State &b) { return a.cost < b.cost; });
+        // keep the PRE*W cheapest, then rank them by cost plus a greedy estimate of the next HOR letters
+        if ((int)B.size() > PRE * W) {
+            nth_element(B.begin(), B.begin() + PRE * W, B.end(), [](const State &a, const State &b) { return a.cost < b.cost; });
+            B.resize(PRE * W);
+        }
+        for (auto &st : B) {
+            if (HOR <= 0) { st.key = st.cost; continue; }
+            array<uint8_t, NC> c = st.c; int p = st.pos, est = 0;
+            for (int j = i; j < min(n, i + HOR); j++) {
+                int v = val(S[j]), bc = 1 << 30, bk = 0;
+                for (int k = 0; k < NC; k++) { int x = abs(mvd(p, k)) + abs(adj(c[k], v)); if (x < bc) { bc = x; bk = k; } }
+                est += bc + 1; p = bk; c[bk] = v;
+            }
+            st.key = st.cost * WC + est * WE;
+        }
+        sort(B.begin(), B.end(), [](const State &a, const State &b) { return a.key < b.key || (a.key == b.key && a.cost < b.cost); });
         if ((int)B.size() > W) B.resize(W);
         seen[i].clear();
         // repetitions starting at i: for each m, the number of full repeats
@@ -113,8 +135,14 @@ static string solve() {
                 int md = mvd(st.pos, c), ad = adj(st.c[c], ch);
                 int cost = abs(md) + abs(ad) + 1;
                 State ns = st; ns.pos = c; ns.c[c] = ch; ns.cost += cost; ns.steps += cost;
-                string f; emitMove(f, md); emitAdj(f, ad); f += '.';
-                push(i + 1, ns, f, st.node);
+                ns.h = st.h ^ ZP[st.pos] ^ ZP[c] ^ ZC[c][st.c[c]] ^ ZC[c][ch];
+                if (ns.steps <= 4000) {
+                    auto it = seen[i + 1].find(ns.h);
+                    if (it == seen[i + 1].end() || beams[i + 1][it->second].cost > ns.cost) {
+                        string f; emitMove(f, md); emitAdj(f, ad); f += '.';
+                        pushH(i + 1, ns, f, st.node);
+                    }
+                }
                 // clear with [-] or [+] first when the cell is far from the letter
                 if (st.c[c] != 0 && abs(adj(0, ch)) + 3 < abs(ad)) {
                     State n2 = st; n2.pos = c; n2.c[c] = ch;
@@ -224,15 +252,19 @@ static string solve() {
     return out;
 }
 int main() {
-    T0 = chrono::steady_clock::now();
+    T0 = chrono::steady_clock::now(); initZ();
     if (getenv("CR_B")) BUDGET = atof(getenv("CR_B"));
+    if (getenv("CR_H")) HOR = atoi(getenv("CR_H"));
+    if (getenv("CR_PRE")) PRE = atoi(getenv("CR_PRE"));
+    if (getenv("CR_WC")) WC = atoi(getenv("CR_WC"));
+    if (getenv("CR_WE")) WE = atoi(getenv("CR_WE"));
     getline(cin, S);
     while (!S.empty() && (S.back() == '\r' || S.back() == '\n')) S.pop_back();
     n = S.size();
     string best;
     for (int w : {3, 8, 30, 80, 200, 500, 1200}) {
-        W = w; LW = max(3, w / 6);
-        string o = solve();
+        W = w; LW = getenv("CR_NOLW") ? 0 : max(3, w / 6);
+        string o = solve(); if (getenv("CR_DBG")) fprintf(stderr, "W=%d len=%zu t=%.0f\n", w, o.size(), chrono::duration<double, milli>(chrono::steady_clock::now() - T0).count());
         if (o.empty() && !best.empty()) break;
         if (best.empty() || (!o.empty() && o.size() < best.size())) best = o;
         if (overTime()) break;
